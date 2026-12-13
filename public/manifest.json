@@ -1,0 +1,26 @@
+{
+  "name": "Kardo — Spaced Repetition",
+  "short_name": "Kardo",
+  "description": "Offline-first AnkiDroid-grade flashcards with FSRS-6, SM-2, .apkg/.anki21b import & export, Cloze, Furigana, KaTeX, and Whiteboard.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#121316",
+  "theme_color": "#121316",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

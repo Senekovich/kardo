@@ -1,0 +1,88 @@
+{
+  "expo": {
+    "name": "Kardo",
+    "slug": "kardo",
+    "scheme": "kardo",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FAF7F2"
+    },
+    "ios": {
+      "bundleIdentifier": "dev.kardo.app",
+      "buildNumber": "1",
+      "supportsTablet": true,
+      "infoPlist": {
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "NSMicrophoneUsageDescription": "Kardo uses the microphone so you can record voice pronunciation clips for your flashcards.",
+        "NSPhotoLibraryUsageDescription": "Kardo accesses your photo library so you can attach images to your flashcards.",
+        "NSCameraUsageDescription": "Kardo uses the camera to photograph textbook pages and diagrams for your flashcards.",
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Anki Deck Package",
+            "CFBundleTypeRole": "Editor",
+            "LSHandlerRank": "Owner",
+            "LSItemContentTypes": ["dev.kardo.apkg", "net.ankiweb.apkg"]
+          },
+          {
+            "CFBundleTypeName": "Anki Collection Package",
+            "CFBundleTypeRole": "Editor",
+            "LSHandlerRank": "Owner",
+            "LSItemContentTypes": ["dev.kardo.colpkg", "net.ankiweb.colpkg"]
+          }
+        ],
+        "UTImportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "dev.kardo.apkg",
+            "UTTypeDescription": "Anki Deck Package (.apkg)",
+            "UTTypeConformsTo": ["public.zip-archive", "public.data"],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": ["apkg"],
+              "public.mime-type": ["application/apkg", "application/octet-stream"]
+            }
+          },
+          {
+            "UTTypeIdentifier": "dev.kardo.colpkg",
+            "UTTypeDescription": "Anki Collection Package (.colpkg)",
+            "UTTypeConformsTo": ["public.zip-archive", "public.data"],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": ["colpkg"],
+              "public.mime-type": ["application/colpkg", "application/octet-stream"]
+            }
+          }
+        ]
+      }
+    },
+    "android": {
+      "package": "dev.kardo.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#FAF7F2",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-sqlite",
+      "expo-sharing",
+      "expo-secure-store",
+      "expo-audio"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
