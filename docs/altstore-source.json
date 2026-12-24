@@ -16,6 +16,14 @@
       "category": "education",
       "versions": [
         {
+          "version": "1.0.3",
+          "date": "2026-12-24T02:39:50Z",
+          "localizedDescription": "Kardo v1.0.3: FSRS-6 & SM-2 scheduling, full .apkg/.anki21b import/export, whiteboard scratchpad, and OLED dark mode.",
+          "downloadURL": "https://github.com/Senekovich/kardo/releases/download/v1.0.3/Kardo.ipa",
+          "size": 9488337,
+          "minOSVersion": "16.4"
+        },
+        {
           "version": "1.0.2",
           "date": "2026-12-24T01:50:06Z",
           "localizedDescription": "Kardo v1.0.2: FSRS-6 & SM-2 scheduling, full .apkg/.anki21b import/export, whiteboard scratchpad, and OLED dark mode.",
