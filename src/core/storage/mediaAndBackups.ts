@@ -156,6 +156,21 @@ export async function listAutoBackups(): Promise<{ name: string; uri: string }[]
     .map((f) => ({ name: f.name, uri: f.uri }));
 }
 
+export async function saveSecureValue(key: string, value: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    globalThis.localStorage.setItem(`kardo_sec_${key}`, value);
+    return;
+  }
+  const SecureStore = await import('expo-secure-store');
+  await SecureStore.setItemAsync(key, value);
+}
+
+export async function getSecureValue(key: string): Promise<string | null> {
+  if (Platform.OS === 'web') return globalThis.localStorage.getItem(`kardo_sec_${key}`);
+  const SecureStore = await import('expo-secure-store');
+  return await SecureStore.getItemAsync(key);
+}
+
 export async function deleteSecureValue(key: string): Promise<void> {
   if (Platform.OS === 'web') {
     try {

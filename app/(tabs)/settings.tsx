@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { useRouter } from 'expo-router';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -17,6 +18,7 @@ import {
 import { listAutoBackups } from '@/core/storage/mediaAndBackups';
 import type { AppPreferences, GestureAction, ThemeMode } from '@/core/types';
 import { useCollection } from '@/state/CollectionContext';
+import { useServer } from '@/state/ServerContext';
 import { useImportPackage } from '@/state/useImportPackage';
 import { DARK_PALETTE, FONTS, LIGHT_PALETTE, OLED_PALETTE } from '@/theme/tokens';
 
@@ -79,6 +81,8 @@ export default function SettingsScreen() {
     restoreBackup,
   } = useCollection();
   const importPackage = useImportPackage();
+  const router = useRouter();
+  const { account, server, lastSync, syncing, syncNow, signOut } = useServer();
 
   const [backups, setBackups] = useState<{ name: string }[]>([]);
   const [editingGesture, setEditingGesture] = useState<GestureKey | null>(null);
@@ -97,6 +101,33 @@ export default function SettingsScreen() {
       ]
     );
 
+  const confirmSignOut = () =>
+    showAlert('Sign out?', 'You need your personal key to sign in again. Decks and records stay on this device.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Sign out', onPress: () => void signOut() },
+    ]);
+
+  const confirmDeleteAccount = () =>
+    showAlert(
+      'Delete your account?',
+      'Your name and study records are deleted from the server. Decks you shared stay available until you or an admin deletes them. Nothing on this device changes.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await server!.deleteAccount();
+              await signOut();
+            } catch (err) {
+              showAlert('Delete failed', (err as Error).message);
+            }
+          },
+        },
+      ]
+    );
+
   const valueStyle = [styles.value, { color: theme.textSecondary }];
 
   return (
@@ -107,6 +138,47 @@ export default function SettingsScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
+        <SectionTitle>Shared decks and sync</SectionTitle>
+        <Group>
+          <Row
+            first
+            label="Shared decks"
+            hint={account ? `Joined as ${account.name}` : 'Join to download decks and sync your study records'}
+            onPress={() => router.push('/shared')}
+          >
+            <ChevronRight size={16} color={theme.textMuted} />
+          </Row>
+          {account && (
+            <>
+              <Row
+                label="Sync study records"
+                hint={
+                  lastSync
+                    ? `Last synced ${new Date(lastSync).toLocaleTimeString(undefined, { timeStyle: 'short' })}`
+                    : 'Only for shared decks'
+                }
+                onPress={syncing ? undefined : () => void syncNow()}
+              >
+                <Text style={[styles.value, { color: theme.accent }]}>{syncing ? 'Syncing...' : 'Sync now'}</Text>
+              </Row>
+              <Row
+                label="Show personal key"
+                hint="Signs you in on another device"
+                onPress={() =>
+                  showAlert(
+                    'Your personal key',
+                    `${account.key}\n\nKeep a copy. It cannot be recovered, and anyone who has it can use your account.`
+                  )
+                }
+              >
+                <ChevronRight size={16} color={theme.textMuted} />
+              </Row>
+              <Row label="Sign out" onPress={confirmSignOut} />
+              <Row label="Delete account" onPress={confirmDeleteAccount} />
+            </>
+          )}
+        </Group>
+
         <SectionTitle>Appearance</SectionTitle>
         <Group>
           <View style={styles.themes}>

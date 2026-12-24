@@ -12,6 +12,7 @@ export interface ApkgImportResult {
   decksImported: number;
   mediaFilesImported: number;
   sourceFormat: 'anki21b' | 'anki21' | 'anki2';
+  noteGuids: string[];
 }
 
 export interface MediaStoreCallbacks {
@@ -309,6 +310,13 @@ function protobufText(value: number | Uint8Array | undefined): string {
   return value instanceof Uint8Array ? new TextDecoder('utf-8').decode(value) : '';
 }
 
+/** Names of the local files that a note's fields show or play. */
+export function listReferencedMedia(fields: string): string[] {
+  const images = Array.from(fields.matchAll(/src=["']([^"']+)["']/gi), (m) => m[1]);
+  const sounds = Array.from(fields.matchAll(/\[sound:([^\]]+)\]/gi), (m) => m[1].trim());
+  return [...images.filter((src) => !/^(https?:|data:)/i.test(src)), ...sounds];
+}
+
 export async function importApkgBuffer(
   repo: AnkiRepository,
   zipBytes: Uint8Array,
@@ -346,6 +354,7 @@ export async function importApkgBuffer(
   let cardsImported = 0;
   let decksImported = 0;
   let mediaFilesImported = 0;
+  const noteGuids: string[] = [];
 
   try {
     const { models, decks, dconf, crt } = await readModelsAndDecksFromSourceDb(srcDb);
@@ -403,6 +412,7 @@ export async function importApkgBuffer(
       for (const n of srcNotes) {
         const oldNid = Number(n.id);
         const guid = String(n.guid);
+        noteGuids.push(guid);
         const existingNid = existingByGuid.get(guid);
 
         if (existingNid) {
@@ -536,6 +546,7 @@ export async function importApkgBuffer(
     decksImported,
     mediaFilesImported,
     sourceFormat,
+    noteGuids,
   };
 }
 
@@ -608,19 +619,11 @@ export async function exportApkgBuffer(
 
     let exportedPosition = 1;
     const referencedMedia = new Set<string>();
-    const imgRegex = /src=["']([^"']+)["']/gi;
-    const soundRegex = /\[sound:([^\]]+)\]/gi;
 
     await exportDb.withTransaction(async () => {
       for (const n of noteRows) {
         const flds = String(n.flds ?? '');
-        let m: RegExpExecArray | null;
-        while ((m = imgRegex.exec(flds)) !== null) {
-          if (!/^(https?:|data:)/i.test(m[1])) referencedMedia.add(m[1]);
-        }
-        while ((m = soundRegex.exec(flds)) !== null) {
-          referencedMedia.add(m[1].trim());
-        }
+        for (const filename of listReferencedMedia(flds)) referencedMedia.add(filename);
 
         await exportDb.run(
           `INSERT INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data)
@@ -718,6 +721,23 @@ export async function exportApkgBuffer(
   }
 }
 
+/** Packs media the way an .apkg does, so that a large deck can travel in several small files. */
+export function zipMedia(files: [filename: string, data: Uint8Array][]): Uint8Array {
+  const entries = files.map(([, data], i) => [String(i), data] as const);
+  const names = files.map(([filename], i) => [String(i), filename] as const);
+  return zipSync(
+    { ...Object.fromEntries(entries), media: strToU8(JSON.stringify(Object.fromEntries(names))) },
+    { level: 0 } // images and audio are already compressed
+  );
+}
+
+export async function importMediaZip(bytes: Uint8Array, mediaCallbacks: MediaStoreCallbacks): Promise<void> {
+  const archive = unzipSync(bytes);
+  for (const [key, filename] of Object.entries(parseMediaMap(archive))) {
+    await mediaCallbacks.saveMediaFile(filename, archive[key]);
+  }
+}
+
 const COLLECTION_TABLES = {
   notes: 'id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data',
   cards: 'id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data',
@@ -729,11 +749,8 @@ export async function restoreBackupBuffer(
   colpkgBytes: Uint8Array,
   mediaCallbacks: MediaStoreCallbacks
 ): Promise<void> {
-  const archive = unzipSync(colpkgBytes);
-  await replaceCollection(repo, archive['collection.anki21']);
-  for (const [key, filename] of Object.entries(parseMediaMap(archive))) {
-    await mediaCallbacks.saveMediaFile(filename, archive[key]);
-  }
+  await replaceCollection(repo, unzipSync(colpkgBytes)['collection.anki21']);
+  await importMediaZip(colpkgBytes, mediaCallbacks);
 }
 
 /** Replaces notes, cards, decks and history with those of another collection, keeping every id. */

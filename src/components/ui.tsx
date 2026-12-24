@@ -58,22 +58,28 @@ interface RowProps {
 
 export function Row({ label, hint, first, onPress, children }: RowProps) {
   const { theme } = useCollection();
-  return (
-    <Pressable
-      accessibilityRole={onPress ? 'button' : undefined}
-      disabled={!onPress}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.row,
-        !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.borderStrong },
-        pressed && { backgroundColor: theme.surfaceMuted },
-      ]}
-    >
+  const rowStyle = [
+    styles.row,
+    !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.borderStrong },
+  ];
+  const content = (
+    <>
       <View style={styles.rowText}>
         <Text style={[styles.rowLabel, { color: theme.text }]}>{label}</Text>
         {hint && <Text style={[styles.rowHint, { color: theme.textMuted }]}>{hint}</Text>}
       </View>
       {children}
+    </>
+  );
+  // A disabled Pressable would also announce the controls inside the row as disabled.
+  if (!onPress) return <View style={rowStyle}>{content}</View>;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [rowStyle, pressed && { backgroundColor: theme.surfaceMuted }]}
+    >
+      {content}
     </Pressable>
   );
 }
@@ -392,13 +398,12 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     minHeight: 60,
     paddingLeft: 20,
     paddingRight: 12,
     paddingTop: 6,
   },
-  headerTitle: { fontFamily: FONTS.serif, fontSize: 38, lineHeight: 46, letterSpacing: -0.5 },
+  headerTitle: { flex: 1, fontFamily: FONTS.serif, fontSize: 38, lineHeight: 46, letterSpacing: -0.5 },
   sectionTitle: {
     fontFamily: FONTS.sansSemi,
     fontSize: 14,

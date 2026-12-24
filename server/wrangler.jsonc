@@ -1,0 +1,11 @@
+{
+  "name": "kardo",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "kardo", "database_id": "dc96a2bb-7385-4ce1-a7c0-4e73529ae218", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "kardo" }],
+  "triggers": { "crons": ["0 18 * * *"] },
+  "secrets": { "required": ["INVITE_CODE", "ADMIN_CODE"] }
+}

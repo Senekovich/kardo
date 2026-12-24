@@ -1,11 +1,13 @@
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import CloudUpload from 'lucide-react-native/icons/cloud-upload';
 import Download from 'lucide-react-native/icons/download';
 import Flame from 'lucide-react-native/icons/flame';
 import FolderPlus from 'lucide-react-native/icons/folder-plus';
 import Inbox from 'lucide-react-native/icons/inbox';
+import Library from 'lucide-react-native/icons/library';
 import MoreHorizontal from 'lucide-react-native/icons/ellipsis';
 import Pencil from 'lucide-react-native/icons/pencil';
 import Plus from 'lucide-react-native/icons/plus';
@@ -14,7 +16,7 @@ import Sliders from 'lucide-react-native/icons/sliders-vertical';
 import Sparkles from 'lucide-react-native/icons/sparkles';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import Undo2 from 'lucide-react-native/icons/undo-2';
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { showAlert } from '@/components/AppAlert';
@@ -23,6 +25,7 @@ import { CAN_DROP_FILES } from '@/components/DropImport';
 import { Button, Group, IconButton, ScreenHeader, Sheet, SheetAction, TextField } from '@/components/ui';
 import type { AnkiDeck, DeckTreeNode } from '@/core/types';
 import { useCollection } from '@/state/CollectionContext';
+import { useServer } from '@/state/ServerContext';
 import { useImportPackage } from '@/state/useImportPackage';
 import { FONTS } from '@/theme/tokens';
 
@@ -75,6 +78,10 @@ export default function DecksScreen() {
   const router = useRouter();
   const { repo, theme, preferences, deckTree, stats, refresh, exportDeckApkg } = useCollection();
   const importPackage = useImportPackage();
+  const { account, linkedDecks, syncQuietly, share } = useServer();
+
+  // Covers both opening the app and coming back from a study session.
+  useFocusEffect(useCallback(() => syncQuietly(), [syncQuietly]));
 
   const [refreshing, setRefreshing] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -149,6 +156,29 @@ export default function DecksScreen() {
         },
       },
     ]);
+  };
+
+  const isShared = (deck: AnkiDeck) => Object.values(linkedDecks).some((link) => link.localDeckId === deck.id);
+
+  const handleShareDeck = (deck: AnkiDeck) => {
+    if (!account) {
+      router.push('/shared');
+      return;
+    }
+    showAlert(
+      isShared(deck) ? 'Update the shared copy?' : 'Share this deck?',
+      `Everyone who joined can download "${deck.name}" with its images and audio. Your study records are not included.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: isShared(deck) ? 'Update' : 'Share',
+          onPress: () => {
+            router.push('/shared');
+            void share(deck.id);
+          },
+        },
+      ]
+    );
   };
 
   const closeThen = (action: (deck: AnkiDeck) => void) => () => {
@@ -245,6 +275,7 @@ export default function DecksScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
       <ScreenHeader title="Kardo">
+        <IconButton icon={Library} label="Shared decks" onPress={() => router.push('/shared')} />
         <IconButton icon={Download} label="Import a deck file" onPress={() => void importPackage()} />
       </ScreenHeader>
 
@@ -397,6 +428,13 @@ export default function DecksScreen() {
           label="Export as .apkg"
           onPress={closeThen((deck) => void exportDeckApkg(deck.id, deck.name, true))}
         />
+        {actionDeck?.dyn === 0 && (
+          <SheetAction
+            icon={CloudUpload}
+            label={isShared(actionDeck) ? 'Update the shared copy' : 'Share with everyone'}
+            onPress={closeThen(handleShareDeck)}
+          />
+        )}
         {actionDeck?.id !== 1 && (
           <SheetAction danger icon={Trash2} label="Delete deck" onPress={closeThen(handleDeleteDeck)} />
         )}

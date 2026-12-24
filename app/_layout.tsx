@@ -15,6 +15,7 @@ import { AlertHost } from '@/components/AppAlert';
 import { DropImport } from '@/components/DropImport';
 import { Button } from '@/components/ui';
 import { CollectionProvider, useCollection } from '@/state/CollectionContext';
+import { ServerProvider } from '@/state/ServerContext';
 import { FONTS } from '@/theme/tokens';
 
 function RootNavigator() {
@@ -126,7 +127,9 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <CollectionProvider>
-        <RootNavigator />
+        <ServerProvider>
+          <RootNavigator />
+        </ServerProvider>
         {Platform.OS === 'web' && <DropImport />}
       </CollectionProvider>
     </SafeAreaProvider>

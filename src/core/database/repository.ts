@@ -1282,6 +1282,16 @@ export class AnkiRepository {
     };
   }
 
+  /** Counts answers given on another device towards today's limits of a deck. */
+  addToTodayCounts(did: number, newCount: number, reviewCount: number): void {
+    const today = this.getTodayDayIndex();
+    const deck = this.decks[String(did)];
+    for (const d of deck ? [deck, ...this.getAncestors(deck)] : []) {
+      d.newToday = [today, this.getTodayCount(d.newToday, today) + newCount];
+      d.revToday = [today, this.getTodayCount(d.revToday, today) + reviewCount];
+    }
+  }
+
   async undoAnswer(record: UndoRecord): Promise<void> {
     const today = this.getTodayDayIndex();
     await this.db.withTransaction(async () => {

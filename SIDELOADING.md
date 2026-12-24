@@ -62,6 +62,7 @@ While developing on Windows, you can test Kardo live on your iPhone in 10 second
 
 ---
 
-## 4. Importing Decks
+## 4. Importing and Sharing Decks
 
 - **`.apkg` / `.colpkg`:** Tap any Anki deck sent in Discord, Telegram, Safari, or Files -> **Share -> Kardo** (or tap `.apkg` inside the Decks tab).
+- **Shared decks:** Join with an invite code under **Settings -> Shared decks**, then download what others share. Study records for shared decks sync between your devices. Other decks stay on the device. The server is in [`server/`](server/README.md).
