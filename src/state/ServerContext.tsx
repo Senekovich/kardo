@@ -1,4 +1,6 @@
+import { usePathname } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { showAlert } from '@/components/AppAlert';
 import { KardoServer, ServerError, type Account, type SharedDeck } from '@/core/server/api';
 import { downloadDeck, getLinkedDecks, shareDeck, syncLinkedDecks, type LinkedDecks } from '@/core/server/sharedDecks';
@@ -13,7 +15,7 @@ import { useCollection } from '@/state/CollectionContext';
 
 const SERVER_URL = process.env.EXPO_PUBLIC_KARDO_SERVER ?? 'https://kardo.boyuu.workers.dev';
 const ACCOUNT_KEY = 'server_account';
-const RECHECK_MS = 10 * 60_000;
+const RECHECK_MS = 60_000;
 
 export interface Transfer {
   deckId: string | number; // a server id while downloading, a local deck id while sharing
@@ -31,7 +33,6 @@ interface ServerContextValue {
   signIn: (key: string) => Promise<void>;
   signOut: () => Promise<void>;
   syncNow: () => Promise<void>;
-  syncQuietly: () => void;
   download: (deck: SharedDeck) => Promise<void>;
   share: (localDeckId: number) => Promise<void>;
 }
@@ -125,13 +126,23 @@ export function ServerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [sync]);
 
-  const syncQuietly = useCallback(() => {
-    if (!repo) return;
-    const { at, mod } = syncedRef.current;
-    if (repo.getMeta().mod === mod && Date.now() - at < RECHECK_MS) return;
-    // Being offline is normal, and the next visit to the deck list tries again.
-    sync().catch(() => {});
-  }, [repo, sync]);
+  // An answer that has been synced would come back after an undo, so study sessions sync when they end.
+  const studying = usePathname().startsWith('/study');
+
+  useEffect(() => {
+    if (!repo || !server || studying) return;
+    const syncQuietly = () => {
+      const { at, mod } = syncedRef.current;
+      if (repo.getMeta().mod === mod && Date.now() - at < RECHECK_MS) return;
+      // Being offline is normal, and the next chance to sync tries again.
+      sync().catch(() => {});
+    };
+    syncQuietly();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') syncQuietly();
+    });
+    return () => sub.remove();
+  }, [repo, server, studying, sync]);
 
   const runTransfer = useCallback(
     async (deckId: Transfer['deckId'], verb: string, job: (onProgress: (done: number, total: number) => void) => Promise<void>) => {
@@ -183,11 +194,10 @@ export function ServerProvider({ children }: { children: React.ReactNode }) {
       signIn,
       signOut,
       syncNow,
-      syncQuietly,
       download,
       share,
     }),
-    [account, server, linkedDecks, lastSync, syncing, transfer, join, signIn, signOut, syncNow, syncQuietly, download, share]
+    [account, server, linkedDecks, lastSync, syncing, transfer, join, signIn, signOut, syncNow, download, share]
   );
 
   return <ServerContext.Provider value={value}>{children}</ServerContext.Provider>;

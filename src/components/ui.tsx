@@ -52,11 +52,12 @@ interface RowProps {
   label: string;
   hint?: string;
   first?: boolean;
+  selected?: boolean;
   onPress?: () => void;
   children?: React.ReactNode;
 }
 
-export function Row({ label, hint, first, onPress, children }: RowProps) {
+export function Row({ label, hint, first, selected, onPress, children }: RowProps) {
   const { theme } = useCollection();
   const rowStyle = [
     styles.row,
@@ -76,10 +77,39 @@ export function Row({ label, hint, first, onPress, children }: RowProps) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={{ selected }}
       onPress={onPress}
-      style={({ pressed }) => [rowStyle, pressed && { backgroundColor: theme.surfaceMuted }]}
+      style={({ pressed }) => [rowStyle, selected && { backgroundColor: theme.accentSoft }, pressed && { backgroundColor: theme.surfaceMuted }]}
     >
       {content}
+    </Pressable>
+  );
+}
+
+export function SelectMark({ selected }: { selected: boolean }) {
+  const { theme } = useCollection();
+  return (
+    <View
+      style={[
+        styles.selectMark,
+        { borderColor: selected ? theme.accent : theme.textMuted },
+        selected && { backgroundColor: theme.accent },
+      ]}
+    >
+      {selected && <Check size={14} color={theme.accentText} strokeWidth={3} />}
+    </View>
+  );
+}
+
+export function TextButton({ label, onPress }: { label: string; onPress: () => void }) {
+  const { theme } = useCollection();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.textButton, pressed && { opacity: 0.6 }]}
+    >
+      <Text style={[styles.textButtonLabel, { color: theme.accent }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -411,6 +441,16 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     marginHorizontal: 4,
   },
+  selectMark: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  textButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
+  textButtonLabel: { fontFamily: FONTS.sansSemi, fontSize: 15 },
   group: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   row: {
     flexDirection: 'row',

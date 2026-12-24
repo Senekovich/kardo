@@ -2,7 +2,7 @@ import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { showAlert } from '@/components/AppAlert';
 import { CAN_DROP_FILES } from '@/components/DropImport';
@@ -21,6 +21,11 @@ import { useCollection } from '@/state/CollectionContext';
 import { useServer } from '@/state/ServerContext';
 import { useImportPackage } from '@/state/useImportPackage';
 import { DARK_PALETTE, FONTS, LIGHT_PALETTE, OLED_PALETTE } from '@/theme/tokens';
+
+async function passOnKey(key: string) {
+  if (Platform.OS === 'web') await navigator.clipboard.writeText(key);
+  else await Share.share({ message: key });
+}
 
 const THEME_OPTIONS: { id: ThemeMode; label: string; left: typeof LIGHT_PALETTE; right: typeof LIGHT_PALETTE }[] = [
   { id: 'system', label: 'System', left: LIGHT_PALETTE, right: DARK_PALETTE },
@@ -167,7 +172,11 @@ export default function SettingsScreen() {
                 onPress={() =>
                   showAlert(
                     'Your personal key',
-                    `${account.key}\n\nKeep a copy. It cannot be recovered, and anyone who has it can use your account.`
+                    `${account.key}\n\nOn your other device, open Shared decks, choose "I already joined on another device" and enter this key. Keep a copy, because it cannot be recovered. Anyone who has it can use your account.`,
+                    [
+                      { text: Platform.OS === 'web' ? 'Copy' : 'Send', onPress: () => void passOnKey(account.key) },
+                      { text: 'OK' },
+                    ]
                   )
                 }
               >

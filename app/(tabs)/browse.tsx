@@ -1,5 +1,4 @@
 import { useRouter } from 'expo-router';
-import Check from 'lucide-react-native/icons/check';
 import Flag from 'lucide-react-native/icons/flag';
 import PauseCircle from 'lucide-react-native/icons/circle-pause';
 import PlayCircle from 'lucide-react-native/icons/circle-play';
@@ -10,7 +9,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { showAlert } from '@/components/AppAlert';
-import { Chip, IconButton, ScreenHeader, TextField } from '@/components/ui';
+import { Chip, IconButton, ScreenHeader, SelectMark, TextButton, TextField } from '@/components/ui';
 import { stripHtml } from '@/core/database/repository';
 import { formatInterval } from '@/core/scheduler/scheduler';
 import { filterCardsByAnkiQuery } from '@/core/search/queryParser';
@@ -124,13 +123,10 @@ export default function BrowseScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
       <ScreenHeader title="Browse">
-        <Pressable
-          accessibilityRole="button"
+        <TextButton
+          label={selecting ? 'Cancel' : 'Select'}
           onPress={() => (selecting ? endSelection() : setSelecting(true))}
-          style={({ pressed }) => [styles.selectButton, pressed && { opacity: 0.6 }]}
-        >
-          <Text style={[styles.selectText, { color: theme.accent }]}>{selecting ? 'Cancel' : 'Select'}</Text>
-        </Pressable>
+        />
       </ScreenHeader>
 
       <View style={styles.search}>
@@ -227,17 +223,7 @@ export default function BrowseScreen() {
                 pressed && { backgroundColor: theme.surfaceMuted },
               ]}
             >
-              {selecting && (
-                <View
-                  style={[
-                    styles.check,
-                    { borderColor: selected ? theme.accent : theme.textMuted },
-                    selected && { backgroundColor: theme.accent },
-                  ]}
-                >
-                  {selected && <Check size={14} color={theme.accentText} strokeWidth={3} />}
-                </View>
-              )}
+              {selecting && <SelectMark selected={selected} />}
               <View style={styles.rowBody}>
                 <Text style={[styles.front, { color: theme.text }]} numberOfLines={2}>
                   {previewText(item.note.flds[0]) || 'Empty front'}
@@ -272,8 +258,6 @@ export default function BrowseScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  selectButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
-  selectText: { fontFamily: FONTS.sansSemi, fontSize: 15 },
   search: { marginHorizontal: 16, marginTop: 6 },
   searchInput: { paddingLeft: 42, paddingRight: 44 },
   searchIcon: { position: 'absolute', left: 14, top: 14 },
@@ -291,14 +275,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 13,
     borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  check: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   rowBody: { flex: 1, gap: 2 },
   front: { fontFamily: FONTS.sansSemi, fontSize: 16, lineHeight: 22 },

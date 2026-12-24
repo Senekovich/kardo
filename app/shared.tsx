@@ -3,10 +3,21 @@ import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import Download from 'lucide-react-native/icons/download';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { showAlert } from '@/components/AppAlert';
-import { Button, Group, IconButton, Row, ScreenHeader, SectionTitle, TextField } from '@/components/ui';
+import { RefreshScrollView } from '@/components/RefreshScrollView';
+import {
+  Button,
+  Group,
+  IconButton,
+  Row,
+  ScreenHeader,
+  SectionTitle,
+  SelectMark,
+  TextButton,
+  TextField,
+} from '@/components/ui';
 import type { SharedDeck, SharedDeckList } from '@/core/server/api';
 import { useCollection } from '@/state/CollectionContext';
 import { useServer } from '@/state/ServerContext';
@@ -18,6 +29,8 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
 }
 
+const PERSONAL_KEY_LENGTH = 24;
+
 function JoinForm() {
   const { theme } = useCollection();
   const { join, signIn } = useServer();
@@ -28,6 +41,12 @@ function JoinForm() {
   const [error, setError] = useState('');
 
   const submit = async () => {
+    if (hasKey && code.replace(/[^a-z0-9]/gi, '').length !== PERSONAL_KEY_LENGTH) {
+      setError(
+        'This is not a personal key. Invite and admin codes only work when you join for the first time. On the device where you joined, open Settings and tap Show personal key.'
+      );
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -42,7 +61,7 @@ function JoinForm() {
     <View style={styles.form}>
       <Text style={[styles.text, { color: theme.textSecondary }]}>
         {hasKey
-          ? 'Your personal key is in Settings on the device where you joined.'
+          ? 'On the device where you joined, open Settings and tap Show personal key. Enter that key here, not the invite or admin code.'
           : 'Download decks that others share, and keep your study records for them on all your devices. Your other decks never leave this device.'}
       </Text>
       <TextField
@@ -74,7 +93,7 @@ function JoinForm() {
       />
       <Button
         kind="secondary"
-        label={hasKey ? 'I have an invite code' : 'I already have a personal key'}
+        label={hasKey ? 'Join with an invite code' : 'I already joined on another device'}
         onPress={() => {
           setHasKey(!hasKey);
           setCode('');
@@ -87,10 +106,10 @@ function JoinForm() {
 
 function DeckList() {
   const { theme } = useCollection();
-  const { server, linkedDecks, transfer, download } = useServer();
+  const { server, linkedDecks, transfer, download, syncNow } = useServer();
   const [list, setList] = useState<SharedDeckList | null>(null);
   const [error, setError] = useState('');
-  const [refreshing, setRefreshing] = useState(false);
+  const [selected, setSelected] = useState<string[] | null>(null); // null while not selecting
 
   const load = useCallback(async () => {
     try {
@@ -101,16 +120,22 @@ function DeckList() {
     }
   }, [server]);
 
+  const refresh = async () => {
+    await load();
+    await syncNow();
+  };
+
   // An upload from the deck list may finish while this screen is open.
   const idle = transfer === null;
   useEffect(() => {
     if (idle) void (async () => load())();
   }, [load, idle]);
 
-  const confirmDelete = (deck: SharedDeck) =>
+  const confirmDelete = (ids: string[]) => {
+    const [first] = list!.decks.filter((deck) => ids.includes(deck.id));
     showAlert(
-      'Delete this shared deck?',
-      `"${deck.name}" and everyone's study records for it are deleted from the server right away. Copies that people downloaded stay on their devices.`,
+      ids.length === 1 ? 'Delete this shared deck?' : `Delete ${ids.length} shared decks?`,
+      `${ids.length === 1 ? `"${first.name}"` : 'These decks'} and everyone's study records for ${ids.length === 1 ? 'it' : 'them'} are deleted from the server right away. Copies that people downloaded stay on their devices.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -118,34 +143,28 @@ function DeckList() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await server!.deleteDeck(deck.id);
+              for (const id of ids) await server!.deleteDeck(id);
             } catch (err) {
               showAlert('Delete failed', (err as Error).message);
             }
+            setSelected(null);
             await load();
           },
         },
       ]
     );
+  };
+
+  const deletable = list?.decks.filter((deck) => deck.canDelete).map((deck) => deck.id) ?? [];
+
+  const toggle = (id: string) =>
+    setSelected((prev) => (prev!.includes(id) ? prev!.filter((other) => other !== id) : [...prev!, id]));
 
   const describe = (deck: SharedDeck) =>
     [`${deck.cards} ${deck.cards === 1 ? 'card' : 'cards'}`, formatSize(deck.bytes), deck.ownerName].filter(Boolean).join(', ');
 
   return (
-    <ScrollView
-      contentContainerStyle={styles.body}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          tintColor={theme.accent}
-          onRefresh={async () => {
-            setRefreshing(true);
-            await load();
-            setRefreshing(false);
-          }}
-        />
-      }
-    >
+    <RefreshScrollView contentContainerStyle={styles.body} onRefresh={refresh}>
       {typeof transfer?.deckId === 'number' && (
         <Text accessibilityLiveRegion="polite" style={[styles.text, styles.notice, { color: theme.accent }]}>
           {transfer.label}
@@ -167,10 +186,32 @@ function DeckList() {
       )}
       {list && list.decks.length > 0 && (
         <>
-          <SectionTitle>Decks</SectionTitle>
+          <View style={styles.listHeader}>
+            <View style={styles.listTitle}>
+              <SectionTitle>{selected ? `${selected.length} selected` : 'Decks'}</SectionTitle>
+            </View>
+            {selected && <TextButton label="Select all" onPress={() => setSelected(deletable)} />}
+            {deletable.length > 1 && (
+              <TextButton label={selected ? 'Cancel' : 'Select'} onPress={() => setSelected(selected ? null : [])} />
+            )}
+          </View>
           <Group>
             {list.decks.map((deck, i) => {
               const linked = linkedDecks[deck.id];
+              if (selected) {
+                return (
+                  <Row
+                    key={deck.id}
+                    first={i === 0}
+                    label={deck.name}
+                    hint={describe(deck)}
+                    selected={selected.includes(deck.id)}
+                    onPress={deck.canDelete ? () => toggle(deck.id) : undefined}
+                  >
+                    {deck.canDelete && <SelectMark selected={selected.includes(deck.id)} />}
+                  </Row>
+                );
+              }
               return (
                 <Row key={deck.id} first={i === 0} label={deck.name} hint={describe(deck)}>
                   {transfer?.deckId === deck.id ? (
@@ -194,13 +235,24 @@ function DeckList() {
                       icon={Trash2}
                       color={theme.textMuted}
                       label={`Delete ${deck.name} from the server`}
-                      onPress={() => confirmDelete(deck)}
+                      onPress={() => confirmDelete([deck.id])}
                     />
                   )}
                 </Row>
               );
             })}
           </Group>
+          {selected && (
+            <View style={styles.bulkDelete}>
+              <Button
+                kind="danger"
+                icon={Trash2}
+                label={`Delete ${selected.length} ${selected.length === 1 ? 'deck' : 'decks'}`}
+                disabled={selected.length === 0}
+                onPress={() => confirmDelete(selected)}
+              />
+            </View>
+          )}
         </>
       )}
       {list && (
@@ -208,7 +260,7 @@ function DeckList() {
           {formatSize(list.usedBytes)} of {formatSize(list.maxBytes)} used
         </Text>
       )}
-    </ScrollView>
+    </RefreshScrollView>
   );
 }
 
@@ -238,6 +290,9 @@ const styles = StyleSheet.create({
   body: { paddingHorizontal: 16, paddingBottom: 40 },
   form: { paddingHorizontal: 16, paddingTop: 8, gap: 12 },
   text: { fontFamily: FONTS.sans, fontSize: 15, lineHeight: 22 },
+  listHeader: { flexDirection: 'row', alignItems: 'flex-end' },
+  listTitle: { flex: 1 },
+  bulkDelete: { marginTop: 14 },
   notice: { marginTop: 14, paddingHorizontal: 4 },
   status: { fontFamily: FONTS.sansMedium, fontSize: 14 },
 });

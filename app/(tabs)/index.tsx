@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import CloudUpload from 'lucide-react-native/icons/cloud-upload';
@@ -16,11 +16,12 @@ import Sliders from 'lucide-react-native/icons/sliders-vertical';
 import Sparkles from 'lucide-react-native/icons/sparkles';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import Undo2 from 'lucide-react-native/icons/undo-2';
-import React, { useCallback, useState } from 'react';
-import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { showAlert } from '@/components/AppAlert';
 import { DeckOptionsModal } from '@/components/DeckOptionsModal';
+import { RefreshScrollView } from '@/components/RefreshScrollView';
 import { CAN_DROP_FILES } from '@/components/DropImport';
 import { Button, Group, IconButton, ScreenHeader, Sheet, SheetAction, TextField } from '@/components/ui';
 import type { AnkiDeck, DeckTreeNode } from '@/core/types';
@@ -78,12 +79,9 @@ export default function DecksScreen() {
   const router = useRouter();
   const { repo, theme, preferences, deckTree, stats, refresh, exportDeckApkg } = useCollection();
   const importPackage = useImportPackage();
-  const { account, linkedDecks, syncQuietly, share } = useServer();
+  const { account, linkedDecks, syncNow, share } = useServer();
 
-  // Covers both opening the app and coming back from a study session.
-  useFocusEffect(useCallback(() => syncQuietly(), [syncQuietly]));
 
-  const [refreshing, setRefreshing] = useState(false);
   const [creating, setCreating] = useState(false);
   const [actionDeck, setActionDeck] = useState<AnkiDeck | null>(null);
   const [optionsDeck, setOptionsDeck] = useState<AnkiDeck | null>(null);
@@ -106,9 +104,8 @@ export default function DecksScreen() {
   };
 
   const handleRefresh = async () => {
-    setRefreshing(true);
     await refresh();
-    setRefreshing(false);
+    await syncNow();
   };
 
   const handleToggleCollapse = async (node: DeckTreeNode) => {
@@ -279,10 +276,10 @@ export default function DecksScreen() {
         <IconButton icon={Download} label="Import a deck file" onPress={() => void importPackage()} />
       </ScreenHeader>
 
-      <ScrollView
+      <RefreshScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={theme.accent} />}
+        onRefresh={handleRefresh}
       >
         {!hasCards && (
           <View style={styles.today}>
@@ -351,7 +348,7 @@ export default function DecksScreen() {
           <IconButton icon={FolderPlus} label="Create deck" onPress={() => setCreating(true)} />
         </View>
         <Group>{visibleNodes.map(renderDeck)}</Group>
-      </ScrollView>
+      </RefreshScrollView>
 
       <View style={styles.fab}>
         <Button
