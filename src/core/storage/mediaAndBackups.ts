@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import type { MediaStoreCallbacks } from '../apkg/codec';
 import {
   getCachedWebMediaUrl,
+  idbDeleteMediaFiles,
   idbHydrateMediaCache,
   idbListBackups,
   idbListMediaFiles,
@@ -42,18 +43,33 @@ export function resolvePlatformMediaUri(filename: string, mediaDirUri: string): 
   return filename;
 }
 
-export async function saveMediaFile(filename: string, data: Uint8Array): Promise<string> {
+export async function saveMediaFile(filename: string, data: Uint8Array): Promise<void> {
   const safe = sanitizeFilename(filename);
   if (Platform.OS === 'web') {
-    memoryMedia.set(safe, data);
-    return await idbSaveMediaFile(safe, data);
+    // Shared decks can hold more than a phone has memory for, so keep a copy only if storing failed.
+    if (!(await idbSaveMediaFile(safe, data))) memoryMedia.set(safe, data);
+    return;
   }
   const { Directory, File, Paths } = await import('expo-file-system');
   const dir = new Directory(Paths.document, 'collection.media');
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
   const file = new File(dir, safe);
   file.write(data);
-  return file.uri;
+}
+
+export async function deleteMediaFiles(filenames: string[]): Promise<void> {
+  const safeNames = filenames.map(sanitizeFilename);
+  if (Platform.OS === 'web') {
+    for (const name of safeNames) memoryMedia.delete(name);
+    await idbDeleteMediaFiles(safeNames);
+    return;
+  }
+  const { Directory, File, Paths } = await import('expo-file-system');
+  const dir = new Directory(Paths.document, 'collection.media');
+  for (const name of safeNames) {
+    const file = new File(dir, name);
+    if (file.exists) file.delete();
+  }
 }
 
 export async function readMediaFile(filename: string): Promise<Uint8Array | null> {
@@ -129,7 +145,7 @@ export async function saveAutoBackup(bytes: Uint8Array, label = 'auto'): Promise
 export async function readAutoBackup(name: string): Promise<Uint8Array> {
   if (Platform.OS === 'web') {
     const bytes = (await idbReadBackup(name)) ?? memoryBackups.get(name)?.bytes;
-    if (!bytes) throw new Error('This backup is no longer on the device.');
+    if (!bytes) throw new Error('このバックアップはもう端末にありません。');
     return bytes;
   }
   const { Directory, File, Paths } = await import('expo-file-system');

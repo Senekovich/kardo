@@ -3,7 +3,7 @@
     "name": "Kardo",
     "slug": "kardo",
     "scheme": "kardo",
-    "version": "1.0.5",
+    "version": "1.0.6",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -14,14 +14,16 @@
     },
     "ios": {
       "bundleIdentifier": "dev.kardo.app",
-      "buildNumber": "6",
+      "buildNumber": "7",
       "supportsTablet": true,
       "infoPlist": {
+        "CFBundleDevelopmentRegion": "ja",
+        "CFBundleLocalizations": ["ja"],
         "UIFileSharingEnabled": true,
         "LSSupportsOpeningDocumentsInPlace": true,
-        "NSMicrophoneUsageDescription": "Kardo uses the microphone so you can record voice pronunciation clips for your flashcards.",
-        "NSPhotoLibraryUsageDescription": "Kardo accesses your photo library so you can attach images to your flashcards.",
-        "NSCameraUsageDescription": "Kardo uses the camera to photograph textbook pages and diagrams for your flashcards.",
+        "NSMicrophoneUsageDescription": "カードに付ける音声を録音するためにマイクを使います。",
+        "NSPhotoLibraryUsageDescription": "カードに画像を付けるために写真を使います。",
+        "NSCameraUsageDescription": "カードに付ける写真を撮るためにカメラを使います。",
         "CFBundleDocumentTypes": [
           {
             "CFBundleTypeName": "Anki Deck Package",
@@ -39,7 +41,7 @@
         "UTImportedTypeDeclarations": [
           {
             "UTTypeIdentifier": "dev.kardo.apkg",
-            "UTTypeDescription": "Anki Deck Package (.apkg)",
+            "UTTypeDescription": "Ankiのデッキ (.apkg)",
             "UTTypeConformsTo": ["public.zip-archive", "public.data"],
             "UTTypeTagSpecification": {
               "public.filename-extension": ["apkg"],
@@ -48,7 +50,7 @@
           },
           {
             "UTTypeIdentifier": "dev.kardo.colpkg",
-            "UTTypeDescription": "Anki Collection Package (.colpkg)",
+            "UTTypeDescription": "Ankiのコレクション (.colpkg)",
             "UTTypeConformsTo": ["public.zip-archive", "public.data"],
             "UTTypeTagSpecification": {
               "public.filename-extension": ["colpkg"],

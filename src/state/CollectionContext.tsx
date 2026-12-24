@@ -145,8 +145,8 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
         await refreshRepoData(repoRef.current);
         return result;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to import package';
-        showAlert('Import Failed', msg);
+        const msg = err instanceof Error ? err.message : 'ファイルを読み込めませんでした。';
+        showAlert('読み込めませんでした', msg);
         return null;
       }
     },
@@ -163,8 +163,8 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
         const res = await importApkgFromUri(url, isColpkg);
         if (res) {
           showAlert(
-            'Deck Imported',
-            `Added ${res.notesImported} notes (${res.cardsImported} cards) and ${res.mediaFilesImported} media files.`
+            'デッキを読み込みました',
+            `ノート${res.notesImported}件（カード${res.cardsImported}枚）と画像・音声${res.mediaFilesImported}個を追加しました。`
           );
         }
       }
@@ -223,13 +223,13 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
         if (await Sharing.isAvailableAsync()) {
           await Sharing.shareAsync(outFile.uri, {
             mimeType: 'application/octet-stream',
-            dialogTitle: `Share ${filename}`,
+            dialogTitle: `${filename}を共有`,
           });
         } else {
-          showAlert('Exported', `Saved ${filename} to app storage.`);
+          showAlert('書き出しました', `${filename}をアプリ内に保存しました。`);
         }
       } catch (err) {
-        showAlert('Export Failed', err instanceof Error ? err.message : 'Unable to export deck');
+        showAlert('書き出せませんでした', err instanceof Error ? err.message : 'デッキを書き出せませんでした。');
       }
     },
     []
@@ -245,9 +245,9 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
         );
         await restoreBackupBuffer(repoRef.current, await readAutoBackup(name), createPlatformMediaCallbacks());
         await refreshRepoData(repoRef.current);
-        showAlert('Backup restored', 'The collection you had before was saved as a new backup.');
+        showAlert('バックアップを復元しました', '直前の状態は新しいバックアップとして保存しました。');
       } catch (err) {
-        showAlert('Restore failed', err instanceof Error ? err.message : 'Unable to read this backup');
+        showAlert('復元できませんでした', err instanceof Error ? err.message : 'このバックアップを読み込めません。');
       }
     },
     [refreshRepoData]

@@ -3,9 +3,20 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState } from 'react-native';
 import { showAlert } from '@/components/AppAlert';
 import { KardoServer, ServerError, type Account, type SharedDeck } from '@/core/server/api';
-import { downloadDeck, getLinkedDecks, shareDeck, syncLinkedDecks, type LinkedDecks } from '@/core/server/sharedDecks';
+import { displayName } from '@/core/displayName';
+import {
+  deleteEndedDecks,
+  downloadDeck,
+  getLinkedDecks,
+  keepEndedDecks,
+  shareDeck,
+  syncLinkedDecks,
+  type EndedDeck,
+  type LinkedDecks,
+} from '@/core/server/sharedDecks';
 import {
   createPlatformMediaCallbacks,
+  deleteMediaFiles,
   deleteSecureValue,
   getSecureValue,
   readMediaFile,
@@ -19,6 +30,7 @@ const RECHECK_MS = 60_000;
 
 export interface Transfer {
   deckId: string | number; // a server id while downloading, a local deck id while sharing
+  name: string;
   label: string;
 }
 
@@ -48,6 +60,7 @@ export function ServerProvider({ children }: { children: React.ReactNode }) {
   const [transfer, setTransfer] = useState<Transfer | null>(null);
   const syncedRef = useRef({ at: 0, mod: 0 });
   const busyRef = useRef(false);
+  const askingRef = useRef(false);
 
   useEffect(() => {
     void getSecureValue(ACCOUNT_KEY).then((saved) => {
@@ -102,84 +115,141 @@ export function ServerProvider({ children }: { children: React.ReactNode }) {
     [repo, signOut]
   );
 
-  const sync = useCallback(async () => {
-    if (!server || !repo) return;
-    await run(async () => {
-      setSyncing(true);
-      try {
-        const before = repo.getMeta().mod;
-        await syncLinkedDecks(server, repo);
-        if (repo.getMeta().mod !== before) await refresh();
-        syncedRef.current = { at: Date.now(), mod: repo.getMeta().mod };
-        setLastSync(Date.now());
-      } finally {
-        setSyncing(false);
-      }
-    });
-  }, [server, repo, run, refresh]);
+  /** Returns false when another job was running. */
+  const runTransfer = useCallback(
+    (
+      deckId: Transfer['deckId'],
+      name: string,
+      verb: string,
+      job: (onProgress: (done: number, total: number) => void) => Promise<void>
+    ) =>
+      run(async () => {
+        setTransfer({ deckId, name, label: `${verb}...` });
+        try {
+          await job((done, total) =>
+            setTransfer({ deckId, name, label: `${verb} ${Math.round((done / total) * 100)}%` })
+          );
+          await refresh();
+        } finally {
+          setTransfer(null);
+        }
+      }),
+    [run, refresh]
+  );
 
-  const syncNow = useCallback(async () => {
-    try {
-      await sync();
-    } catch (err) {
-      showAlert('Sync failed', (err as Error).message);
-    }
-  }, [sync]);
+  const fetchDeck = useCallback(
+    (deck: SharedDeck) =>
+      runTransfer(deck.id, deck.name, 'ダウンロード中', (onProgress) =>
+        downloadDeck(server!, repo!, deck, createPlatformMediaCallbacks(), onProgress)
+      ),
+    [server, repo, runTransfer]
+  );
+
+  const askAboutEnded = useCallback(
+    async (ended: EndedDeck[]) => {
+      askingRef.current = true;
+      const shouldDelete = await new Promise<boolean>((resolve) =>
+        showAlert(
+          'デッキの共有が終了しました',
+          `${ended.map((deck) => `「${displayName(deck.name)}」`).join('')}の共有が終了しました。この端末からも削除しますか？削除すると、このデッキの学習記録も消えます。`,
+          [
+            { text: '残す', style: 'cancel', onPress: () => resolve(false) },
+            { text: '削除', style: 'destructive', onPress: () => resolve(true) },
+          ]
+        )
+      );
+      askingRef.current = false;
+      await run(async () => {
+        if (shouldDelete) await deleteEndedDecks(repo!, ended, deleteMediaFiles);
+        else await keepEndedDecks(repo!, ended);
+        await refresh();
+      });
+    },
+    [repo, run, refresh]
+  );
+
+  /** Resolves when study records are synced. Downloads take longer and go on in the background. */
+  const sync = useCallback(
+    async (onError: (title: string, message: string) => void) => {
+      if (!server || !repo || askingRef.current) return;
+      let result: Awaited<ReturnType<typeof syncLinkedDecks>> | undefined;
+      try {
+        await run(async () => {
+          setSyncing(true);
+          try {
+            const before = repo.getMeta().mod;
+            result = await syncLinkedDecks(server, repo);
+            if (repo.getMeta().mod !== before) await refresh();
+            syncedRef.current = { at: Date.now(), mod: repo.getMeta().mod };
+            setLastSync(Date.now());
+          } finally {
+            setSyncing(false);
+          }
+        });
+      } catch (err) {
+        onError('同期できませんでした', (err as Error).message);
+      }
+      if (!result) return;
+      const { pending, ended } = result;
+      void (async () => {
+        try {
+          if (ended.length > 0) await askAboutEnded(ended);
+          for (const deck of pending) if (!(await fetchDeck(deck))) return;
+        } catch (err) {
+          onError('ダウンロードできませんでした', (err as Error).message);
+        }
+      })();
+    },
+    [server, repo, run, refresh, askAboutEnded, fetchDeck]
+  );
+
+  const syncNow = useCallback(() => sync(showAlert), [sync]);
 
   // An answer that has been synced would come back after an undo, so study sessions sync when they end.
-  const studying = usePathname().startsWith('/study');
+  const pathname = usePathname();
+  const studying = pathname.startsWith('/study');
+  const idle = transfer === null;
 
+  // Going to another screen and finishing a transfer also sync, but only if something changed.
   useEffect(() => {
-    if (!repo || !server || studying) return;
+    if (!repo || !server || studying || !idle) return;
     const syncQuietly = () => {
       const { at, mod } = syncedRef.current;
       if (repo.getMeta().mod === mod && Date.now() - at < RECHECK_MS) return;
       // Being offline is normal, and the next chance to sync tries again.
-      sync().catch(() => {});
+      void sync(() => {});
     };
     syncQuietly();
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') syncQuietly();
     });
     return () => sub.remove();
-  }, [repo, server, studying, sync]);
+  }, [repo, server, studying, pathname, idle, sync]);
 
-  const runTransfer = useCallback(
-    async (deckId: Transfer['deckId'], verb: string, job: (onProgress: (done: number, total: number) => void) => Promise<void>) => {
-      try {
-        const started = await run(async () => {
-          setTransfer({ deckId, label: `${verb}...` });
-          await job((done, total) => setTransfer({ deckId, label: `${verb} ${Math.round((done / total) * 100)}%` }));
-          await refresh();
-        });
-        if (!started) showAlert('Please wait', 'Another download, upload or sync is still running.');
-      } catch (err) {
-        showAlert(`${verb} failed`, (err as Error).message);
-      } finally {
-        setTransfer((current) => (current?.deckId === deckId ? null : current));
-      }
-    },
-    [run, refresh]
-  );
+  const reportTransfer = useCallback(async (title: string, transferJob: Promise<boolean>) => {
+    try {
+      if (!(await transferJob)) showAlert('少しお待ちください', '別のダウンロード、アップロード、または同期の途中です。');
+    } catch (err) {
+      showAlert(title, (err as Error).message);
+    }
+  }, []);
 
   const download = useCallback(
-    async (deck: SharedDeck) => {
-      if (!server || !repo) return;
-      await runTransfer(deck.id, 'Downloading', (onProgress) =>
-        downloadDeck(server, repo, deck, createPlatformMediaCallbacks(), onProgress)
-      );
-    },
-    [server, repo, runTransfer]
+    (deck: SharedDeck) => reportTransfer('ダウンロードできませんでした', fetchDeck(deck)),
+    [reportTransfer, fetchDeck]
   );
 
   const share = useCallback(
     async (localDeckId: number) => {
       if (!server || !repo) return;
-      await runTransfer(localDeckId, 'Uploading', (onProgress) =>
-        shareDeck(server, repo, localDeckId, readMediaFile, onProgress)
+      await reportTransfer(
+        '共有できませんでした',
+        runTransfer(localDeckId, displayName(repo.getDeck(localDeckId)!.name), 'アップロード中', (onProgress) =>
+          shareDeck(server, repo, localDeckId, readMediaFile, onProgress)
+        )
       );
     },
-    [server, repo, runTransfer]
+    [server, repo, reportTransfer, runTransfer]
   );
 
   const value = useMemo(

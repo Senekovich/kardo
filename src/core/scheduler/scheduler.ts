@@ -84,20 +84,20 @@ export function formatInterval(ivl: number): string {
   // Negative ivl means seconds (learning/relearning steps); positive means days
   if (ivl < 0) {
     const secs = Math.abs(ivl);
-    if (secs < 60) return `<${Math.max(1, Math.round(secs))}s`;
+    if (secs < 60) return `${Math.max(1, Math.round(secs))}秒`;
     const mins = Math.round(secs / 60);
-    if (mins < 60) return `${mins}m`;
+    if (mins < 60) return `${mins}分`;
     const hrs = Math.round((mins / 60) * 10) / 10;
-    return `${hrs}h`;
+    return `${hrs}時間`;
   }
-  if (ivl === 0) return '<1m';
-  if (ivl < 30) return `${ivl}d`;
+  if (ivl === 0) return '1分未満';
+  if (ivl < 30) return `${ivl}日`;
   if (ivl < 365) {
     const months = Math.round((ivl / 30) * 10) / 10;
-    return `${months}mo`;
+    return `${months}か月`;
   }
   const years = Math.round((ivl / 365) * 10) / 10;
-  return `${years}y`;
+  return `${years}年`;
 }
 
 function deterministicFuzz(baseDays: number, cardId: number, reps: number, maxIvl: number, enabled: boolean): number {
@@ -132,13 +132,13 @@ function decodeLeft(left: number): number {
 function ratingLabel(rating: Rating): string {
   switch (rating) {
     case 1:
-      return 'Again';
+      return 'もう一度';
     case 2:
-      return 'Hard';
+      return '難しい';
     case 3:
-      return 'Good';
+      return '正解';
     case 4:
-      return 'Easy';
+      return '簡単';
   }
 }
 

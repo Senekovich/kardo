@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import type { CardFlag, ThemeMode } from '@/core/types';
 
 export interface ThemePalette {
@@ -122,22 +123,42 @@ export function resolveTheme(mode: ThemeMode, systemScheme: 'light' | 'dark' | n
 }
 
 export const FLAG_COLORS: Record<CardFlag, { name: string; color: string }> = {
-  0: { name: 'None', color: 'transparent' },
-  1: { name: 'Red', color: '#EF4444' },
-  2: { name: 'Orange', color: '#F97316' },
-  3: { name: 'Green', color: '#10B981' },
-  4: { name: 'Blue', color: '#3B82F6' },
-  5: { name: 'Pink', color: '#EC4899' },
-  6: { name: 'Turquoise', color: '#14B8A6' },
-  7: { name: 'Purple', color: '#8B5CF6' },
+  0: { name: 'なし', color: 'transparent' },
+  1: { name: '赤', color: '#EF4444' },
+  2: { name: 'オレンジ', color: '#F97316' },
+  3: { name: '緑', color: '#10B981' },
+  4: { name: '青', color: '#3B82F6' },
+  5: { name: 'ピンク', color: '#EC4899' },
+  6: { name: '水色', color: '#14B8A6' },
+  7: { name: '紫', color: '#8B5CF6' },
 };
 
+// The bundled fonts have no Japanese. iOS falls back to its own fonts, but a browser needs to be told which.
+const withJapanese = (font: string, fallback: string) => (Platform.OS === 'web' ? `${font}, ${fallback}` : font);
+const GOTHIC = '"Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", sans-serif';
+const MINCHO = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
+
 export const FONTS = {
-  serif: 'InstrumentSerif_400Regular',
-  sans: 'PlusJakartaSans_400Regular',
-  sansMedium: 'PlusJakartaSans_500Medium',
-  sansSemi: 'PlusJakartaSans_600SemiBold',
-  sansBold: 'PlusJakartaSans_700Bold',
+  serif: withJapanese('InstrumentSerif_400Regular', MINCHO),
+  serifJapanese: Platform.select({
+    ios: 'HiraMinProN-W6',
+    default: withJapanese('InstrumentSerif_400Regular', MINCHO),
+  }),
+  sans: withJapanese('PlusJakartaSans_400Regular', GOTHIC),
+  sansMedium: withJapanese('PlusJakartaSans_500Medium', GOTHIC),
+  sansSemi: withJapanese('PlusJakartaSans_600SemiBold', GOTHIC),
+  sansBold: withJapanese('PlusJakartaSans_700Bold', GOTHIC),
   mono: 'JetBrainsMono_500Medium',
   monoSemi: 'JetBrainsMono_600SemiBold',
 } as const;
+
+const japaneseFace = (family: string, ...local: string[]) =>
+  `@font-face{font-family:${family};src:${local.map((name) => `local("${name}")`).join(',')};unicode-range:U+3000-30FF,U+3400-9FFF,U+F900-FAFF,U+FF00-FFEF}`;
+
+/** Each bundled weight is a family of its own, so a browser would draw Japanese in all of them at regular weight. */
+export const JAPANESE_WEB_FACES = [
+  japaneseFace('PlusJakartaSans_500Medium', 'HiraginoSans-W4', 'Yu Gothic Medium', 'YuGothic-Medium'),
+  japaneseFace('PlusJakartaSans_600SemiBold', 'HiraginoSans-W6', 'Yu Gothic UI Semibold', 'Yu Gothic Bold', 'YuGothic-Bold'),
+  japaneseFace('PlusJakartaSans_700Bold', 'HiraginoSans-W7', 'HiraginoSans-W6', 'Yu Gothic UI Bold', 'Yu Gothic Bold', 'YuGothic-Bold'),
+  japaneseFace('InstrumentSerif_400Regular', 'HiraMinProN-W6', 'Yu Mincho Demibold', 'YuMincho-Demibold'),
+].join('');

@@ -383,7 +383,7 @@ export class AnkiRepository {
       .map((s) => s.trim())
       .filter(Boolean)
       .join('::');
-    if (!clean) throw new Error('Deck name cannot be empty');
+    if (!clean) throw new Error('デッキ名を入力してください。');
 
     // Ensure intermediate parent decks exist (matching AnkiDroid behavior)
     const parts = clean.split('::');
@@ -430,10 +430,10 @@ export class AnkiRepository {
       .map((s) => s.trim())
       .filter(Boolean)
       .join('::');
-    if (!clean) throw new Error('Deck name cannot be empty');
+    if (!clean) throw new Error('デッキ名を入力してください。');
     const clash = this.getDeckByName(clean);
-    if (clash && clash.id !== did) throw new Error(`A deck named "${clean}" already exists.`);
-    if (clean.startsWith(`${oldName}::`)) throw new Error('A deck cannot be moved inside itself.');
+    if (clash && clash.id !== did) throw new Error(`「${clean}」という名前のデッキは既にあります。`);
+    if (clean.startsWith(`${oldName}::`)) throw new Error('デッキを自分自身の中には移動できません。');
 
     const nowSec = Math.floor(Date.now() / 1000);
     for (const d of Object.values(this.decks)) {

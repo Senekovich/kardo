@@ -25,6 +25,7 @@ import { RefreshScrollView } from '@/components/RefreshScrollView';
 import { CAN_DROP_FILES } from '@/components/DropImport';
 import { Button, Group, IconButton, ScreenHeader, Sheet, SheetAction, TextField } from '@/components/ui';
 import type { AnkiDeck, DeckTreeNode } from '@/core/types';
+import { displayName } from '@/core/displayName';
 import { useCollection } from '@/state/CollectionContext';
 import { useServer } from '@/state/ServerContext';
 import { useImportPackage } from '@/state/useImportPackage';
@@ -57,17 +58,17 @@ function DeckNameSheet({ title, initialName, submitLabel, onSubmit, onClose }: D
       <View style={styles.nameForm}>
         <TextField
           autoFocus
-          accessibilityLabel="Deck name"
+          accessibilityLabel="デッキ名"
           value={name}
           onChangeText={(text) => {
             setName(text);
             setError(null);
           }}
           onSubmitEditing={() => void submit()}
-          placeholder="Deck name"
+          placeholder="デッキ名"
         />
         <Text style={[styles.nameHint, { color: error ? theme.againRed : theme.textMuted }]}>
-          {error ?? 'Use :: to nest decks, for example Medicine::Cardiology'}
+          {error ?? ':: で区切ると階層にできます（例: 英語::単語）'}
         </Text>
         <Button label={submitLabel} disabled={!name.trim()} onPress={() => void submit()} />
       </View>
@@ -79,8 +80,7 @@ export default function DecksScreen() {
   const router = useRouter();
   const { repo, theme, preferences, deckTree, stats, refresh, exportDeckApkg } = useCollection();
   const importPackage = useImportPackage();
-  const { account, linkedDecks, syncNow, share } = useServer();
-
+  const { account, linkedDecks, transfer, syncNow, share } = useServer();
 
   const [creating, setCreating] = useState(false);
   const [actionDeck, setActionDeck] = useState<AnkiDeck | null>(null);
@@ -88,9 +88,9 @@ export default function DecksScreen() {
   const [renamingDeck, setRenamingDeck] = useState<AnkiDeck | null>(null);
 
   const queue = [
-    { label: 'new', count: deckTree.reduce((n, d) => n + d.counts.newCount, 0), color: theme.newBlue },
-    { label: 'learning', count: deckTree.reduce((n, d) => n + d.counts.learnCount, 0), color: theme.learnAmber },
-    { label: 'due', count: deckTree.reduce((n, d) => n + d.counts.reviewCount, 0), color: theme.reviewGreen },
+    { label: '新規', count: deckTree.reduce((n, d) => n + d.counts.newCount, 0), color: theme.newBlue },
+    { label: '習得中', count: deckTree.reduce((n, d) => n + d.counts.learnCount, 0), color: theme.learnAmber },
+    { label: '復習', count: deckTree.reduce((n, d) => n + d.counts.reviewCount, 0), color: theme.reviewGreen },
   ];
   const queueTotal = queue.reduce((n, part) => n + part.count, 0);
   const hasCards = deckTree.some((d) => d.counts.totalCards > 0);
@@ -124,11 +124,11 @@ export default function DecksScreen() {
       [...ids, ...ids]
     );
     if (rows.length === 0) {
-      showAlert('Nothing to study', 'This deck has no active cards.');
+      showAlert('学習できるカードがありません', 'このデッキには有効なカードがありません。');
       return;
     }
     const filtered = await repo.createFilteredDeck(
-      `Custom Study · ${deck.name.split('::').pop()}`,
+      `自習 · ${deck.name.split('::').pop()}`,
       rows.map((r) => Number(r.id)),
       false
     );
@@ -139,12 +139,12 @@ export default function DecksScreen() {
   const handleDeleteDeck = (deck: AnkiDeck) => {
     const message =
       deck.dyn === 1
-        ? `"${deck.name}" will be removed. Its cards return to their own decks.`
-        : `"${deck.name}", its subdecks and all their cards will be deleted.`;
-    showAlert('Delete this deck?', message, [
-      { text: 'Cancel', style: 'cancel' },
+        ? `「${deck.name}」を削除します。中のカードは元のデッキに戻ります。`
+        : `「${deck.name}」と、その下のデッキ、中のカードをすべて削除します。`;
+    showAlert('このデッキを削除しますか？', message, [
+      { text: 'キャンセル', style: 'cancel' },
       {
-        text: 'Delete',
+        text: '削除',
         style: 'destructive',
         onPress: async () => {
           if (!repo) return;
@@ -163,12 +163,12 @@ export default function DecksScreen() {
       return;
     }
     showAlert(
-      isShared(deck) ? 'Update the shared copy?' : 'Share this deck?',
-      `Everyone who joined can download "${deck.name}" with its images and audio. Your study records are not included.`,
+      isShared(deck) ? '共有中のデッキを更新しますか？' : 'このデッキを共有しますか？',
+      `「${deck.name}」が画像と音声ごと、参加者全員の端末に自動でダウンロードされます。あなたの学習記録は含まれません。`,
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'キャンセル', style: 'cancel' },
         {
-          text: isShared(deck) ? 'Update' : 'Share',
+          text: isShared(deck) ? '更新' : '共有',
           onPress: () => {
             router.push('/shared');
             void share(deck.id);
@@ -208,7 +208,7 @@ export default function DecksScreen() {
         {node.children.length > 0 ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${node.deck.collapsed ? 'Expand' : 'Collapse'} ${node.shortName}`}
+            accessibilityLabel={`${displayName(node.shortName)}を${node.deck.collapsed ? '開く' : '閉じる'}`}
             onPress={() => void handleToggleCollapse(node)}
             style={styles.chevron}
           >
@@ -220,7 +220,7 @@ export default function DecksScreen() {
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Study ${node.shortName}, ${newCount} new, ${learnCount} learning, ${reviewCount} due`}
+          accessibilityLabel={`${displayName(node.shortName)}を学習、新規${newCount}、習得中${learnCount}、復習${reviewCount}`}
           onPress={() => {
             hapticTap();
             router.push(`/study/${node.deck.id}`);
@@ -236,11 +236,11 @@ export default function DecksScreen() {
               numberOfLines={2}
               style={[styles.deckName, { color: node.deck.dyn === 1 ? theme.easyViolet : theme.text }]}
             >
-              {node.shortName}
+              {displayName(node.shortName)}
             </Text>
             <Text style={[styles.deckMeta, { color: theme.textMuted }]}>
-              {node.deck.dyn === 1 ? 'Custom study, ' : ''}
-              {totalCards} {totalCards === 1 ? 'card' : 'cards'}
+              {node.deck.dyn === 1 ? '自習、' : ''}
+              {totalCards}枚
             </Text>
           </View>
           {(
@@ -258,7 +258,7 @@ export default function DecksScreen() {
 
         <IconButton
           icon={MoreHorizontal}
-          label={`Options for ${node.shortName}`}
+          label={`${displayName(node.shortName)}のメニュー`}
           color={theme.textMuted}
           onPress={() => {
             hapticTap();
@@ -272,8 +272,8 @@ export default function DecksScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
       <ScreenHeader title="Kardo">
-        <IconButton icon={Library} label="Shared decks" onPress={() => router.push('/shared')} />
-        <IconButton icon={Download} label="Import a deck file" onPress={() => void importPackage()} />
+        <IconButton icon={Library} label="共有デッキ" onPress={() => router.push('/shared')} />
+        <IconButton icon={Download} label="デッキファイルを読み込む" onPress={() => void importPackage()} />
       </ScreenHeader>
 
       <RefreshScrollView
@@ -281,27 +281,32 @@ export default function DecksScreen() {
         showsVerticalScrollIndicator={false}
         onRefresh={handleRefresh}
       >
+        {transfer && (
+          <Text style={[styles.transfer, { color: theme.accent }]}>
+            「{transfer.name}」を{transfer.label}
+          </Text>
+        )}
         {!hasCards && (
           <View style={styles.today}>
-            <Text style={[styles.todayTitle, { color: theme.text }]}>Add your first cards</Text>
+            <Text style={[styles.todayTitle, { color: theme.text }]}>最初のカードを追加しましょう</Text>
             <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-              Import an Anki deck (.apkg or .colpkg){CAN_DROP_FILES ? ' or drop one here' : ''}, or write a card yourself.
+              Ankiのデッキ（.apkg / .colpkg）を読み込む{CAN_DROP_FILES ? 'かここにドロップする' : ''}か、自分でカードを作れます。
             </Text>
-            <Button icon={Download} label="Import a deck" onPress={() => void importPackage()} />
+            <Button icon={Download} label="デッキを読み込む" onPress={() => void importPackage()} />
           </View>
         )}
 
         {hasCards && (
           <View style={styles.today}>
           <Text style={[styles.todayDate, { color: theme.textMuted }]}>
-            {new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
+            {new Date().toLocaleDateString('ja', { weekday: 'long', month: 'long', day: 'numeric' })}
           </Text>
           <Text style={[styles.todayTitle, { color: theme.text }]}>
             {queueTotal > 0
-              ? `${queueTotal} ${queueTotal === 1 ? 'card' : 'cards'} to study`
+              ? `今日の学習は${queueTotal}枚`
               : reviewed > 0
-                ? 'All done for today'
-                : 'Nothing due today'}
+                ? '今日の学習は完了です'
+                : '今日の学習はありません'}
           </Text>
 
           {queueTotal > 0 && (
@@ -326,12 +331,12 @@ export default function DecksScreen() {
 
           <View style={styles.todayFooter}>
             <Text style={[styles.legendText, { color: theme.textMuted }]}>
-              {reviewed} {reviewed === 1 ? 'review' : 'reviews'} today
+              今日の回答 {reviewed}回
             </Text>
             {streak > 0 && (
               <View style={styles.streak}>
                 <Flame size={15} color={theme.learnAmber} />
-                <Text style={[styles.legendText, { color: theme.textMuted }]}>{streak}-day streak</Text>
+                <Text style={[styles.legendText, { color: theme.textMuted }]}>{streak}日連続</Text>
               </View>
             )}
           </View>
@@ -340,12 +345,12 @@ export default function DecksScreen() {
 
         <View style={styles.listHeader}>
           <Text accessibilityRole="header" style={[styles.listTitle, { color: theme.text }]}>
-            Decks
+            デッキ
           </Text>
-          <Text style={[styles.columnLabel, { color: theme.newBlue }]}>New</Text>
-          <Text style={[styles.columnLabel, { color: theme.learnAmber }]}>Learn</Text>
-          <Text style={[styles.columnLabel, { color: theme.reviewGreen }]}>Due</Text>
-          <IconButton icon={FolderPlus} label="Create deck" onPress={() => setCreating(true)} />
+          <Text style={[styles.columnLabel, { color: theme.newBlue }]}>新規</Text>
+          <Text style={[styles.columnLabel, { color: theme.learnAmber }]}>習得中</Text>
+          <Text style={[styles.columnLabel, { color: theme.reviewGreen }]}>復習</Text>
+          <IconButton icon={FolderPlus} label="デッキを作成" onPress={() => setCreating(true)} />
         </View>
         <Group>{visibleNodes.map(renderDeck)}</Group>
       </RefreshScrollView>
@@ -353,7 +358,7 @@ export default function DecksScreen() {
       <View style={styles.fab}>
         <Button
           icon={Plus}
-          label="Add card"
+          label="カードを追加"
           onPress={() => {
             hapticTap();
             router.push('/editor');
@@ -363,9 +368,9 @@ export default function DecksScreen() {
 
       {creating && (
         <DeckNameSheet
-          title="New deck"
+          title="新しいデッキ"
           initialName=""
-          submitLabel="Create deck"
+          submitLabel="作成"
           onClose={() => setCreating(false)}
           onSubmit={async (name) => {
             await repo?.ensureDeck(name);
@@ -376,9 +381,9 @@ export default function DecksScreen() {
 
       {renamingDeck && (
         <DeckNameSheet
-          title="Rename deck"
+          title="デッキ名を変更"
           initialName={renamingDeck.name}
-          submitLabel="Save name"
+          submitLabel="保存"
           onClose={() => setRenamingDeck(null)}
           onSubmit={async (name) => {
             await repo?.renameDeck(renamingDeck.id, name);
@@ -389,13 +394,13 @@ export default function DecksScreen() {
 
       <Sheet
         visible={Boolean(actionDeck)}
-        title={actionDeck?.name.split('::').pop() ?? ''}
+        title={displayName(actionDeck?.name.split('::').pop() ?? '')}
         onClose={() => setActionDeck(null)}
       >
         {actionDeck?.dyn === 1 ? (
           <SheetAction
             icon={Undo2}
-            label="Return cards to their decks"
+            label="カードを元のデッキに戻す"
             onPress={closeThen(async (deck) => {
               await repo?.emptyFilteredDeck(deck.id);
               await refresh();
@@ -403,15 +408,15 @@ export default function DecksScreen() {
           />
         ) : (
           <>
-            <SheetAction icon={Sliders} label="Deck options" onPress={closeThen(setOptionsDeck)} />
+            <SheetAction icon={Sliders} label="デッキの設定" onPress={closeThen(setOptionsDeck)} />
             <SheetAction
               icon={Sparkles}
-              label="Study ahead without rescheduling"
+              label="予定を変えずに自習する"
               onPress={closeThen((deck) => void handleCramDeck(deck))}
             />
             <SheetAction
               icon={Inbox}
-              label="Unbury cards"
+              label="延期したカードを戻す"
               onPress={closeThen(async (deck) => {
                 await repo?.unburyDeck(deck.id);
                 await refresh();
@@ -419,21 +424,21 @@ export default function DecksScreen() {
             />
           </>
         )}
-        <SheetAction icon={Pencil} label="Rename" onPress={closeThen(setRenamingDeck)} />
+        <SheetAction icon={Pencil} label="名前を変更" onPress={closeThen(setRenamingDeck)} />
         <SheetAction
           icon={Share2}
-          label="Export as .apkg"
+          label=".apkgで書き出す"
           onPress={closeThen((deck) => void exportDeckApkg(deck.id, deck.name, true))}
         />
         {actionDeck?.dyn === 0 && (
           <SheetAction
             icon={CloudUpload}
-            label={isShared(actionDeck) ? 'Update the shared copy' : 'Share with everyone'}
+            label={isShared(actionDeck) ? '共有中のデッキを更新' : 'みんなに共有'}
             onPress={closeThen(handleShareDeck)}
           />
         )}
         {actionDeck?.id !== 1 && (
-          <SheetAction danger icon={Trash2} label="Delete deck" onPress={closeThen(handleDeleteDeck)} />
+          <SheetAction danger icon={Trash2} label="デッキを削除" onPress={closeThen(handleDeleteDeck)} />
         )}
       </Sheet>
 
@@ -446,9 +451,10 @@ export default function DecksScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  // The bottom space keeps the last deck clear of the Add card button.
+  // The bottom space keeps the last deck clear of the button.
   scrollContent: { paddingHorizontal: 16, paddingBottom: 92 },
   today: { paddingHorizontal: 4, paddingTop: 10, paddingBottom: 14 },
+  transfer: { paddingHorizontal: 4, paddingTop: 10, fontFamily: FONTS.sansMedium, fontSize: 14, lineHeight: 20 },
   todayDate: { fontFamily: FONTS.sansMedium, fontSize: 14 },
   todayTitle: { fontFamily: FONTS.sansBold, fontSize: 25, lineHeight: 32, letterSpacing: -0.5, marginTop: 2 },
   emptyText: { fontFamily: FONTS.sans, fontSize: 15, lineHeight: 22, marginTop: 6, marginBottom: 18 },

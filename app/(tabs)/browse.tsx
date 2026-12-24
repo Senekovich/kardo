@@ -14,17 +14,18 @@ import { stripHtml } from '@/core/database/repository';
 import { formatInterval } from '@/core/scheduler/scheduler';
 import { filterCardsByAnkiQuery } from '@/core/search/queryParser';
 import type { AnkiCard, CardFlag, CardWithNote } from '@/core/types';
+import { displayName } from '@/core/displayName';
 import { useCollection } from '@/state/CollectionContext';
 import { FLAG_COLORS, FONTS, type ThemePalette } from '@/theme/tokens';
 
 const QUICK_FILTERS = [
-  { label: 'Due', token: 'is:due' },
-  { label: 'New', token: 'is:new' },
-  { label: 'Mature', token: 'is:mature' },
-  { label: 'Suspended', token: 'is:suspended' },
-  { label: 'Leech', token: 'is:leech' },
-  { label: 'Marked', token: 'is:marked' },
-  { label: 'Flagged', token: 'flag:any' },
+  { label: '復習', token: 'is:due' },
+  { label: '新規', token: 'is:new' },
+  { label: '定着済み', token: 'is:mature' },
+  { label: '保留', token: 'is:suspended' },
+  { label: '苦手', token: 'is:leech' },
+  { label: 'マーク', token: 'is:marked' },
+  { label: '旗つき', token: 'flag:any' },
 ];
 
 function previewText(field = ''): string {
@@ -32,17 +33,17 @@ function previewText(field = ''): string {
     field
       .replace(/\{\{c\d+::([\s\S]*?)(?:::[^{}]*?)?\}\}/gi, '$1')
       .replace(/\[sound:[^\]]*\]/gi, ' ')
-      .replace(/<img[^>]*>/gi, ' (image) ')
+      .replace(/<img[^>]*>/gi, '（画像）')
       .replace(/\\[()[\]]|\[\/?(?:latex|\$\$?)\]/g, ' ')
   );
 }
 
 function cardState(card: AnkiCard, theme: ThemePalette): { label: string; color: string } {
-  if (card.queue === -1) return { label: 'Suspended', color: theme.againRed };
-  if (card.queue < -1) return { label: 'Buried', color: theme.textMuted };
-  if (card.type === 0) return { label: 'New', color: theme.newBlue };
+  if (card.queue === -1) return { label: '保留', color: theme.againRed };
+  if (card.queue < -1) return { label: '延期', color: theme.textMuted };
+  if (card.type === 0) return { label: '新規', color: theme.newBlue };
   if (card.type === 2) return { label: formatInterval(card.ivl), color: theme.reviewGreen };
-  return { label: 'Learning', color: theme.learnAmber };
+  return { label: '習得中', color: theme.learnAmber };
 }
 
 export default function BrowseScreen() {
@@ -105,11 +106,10 @@ export default function BrowseScreen() {
   const bulkDelete = () => {
     const items = allItems?.filter((i) => selectedIds.has(i.card.id)) ?? [];
     const noteIds = [...new Set(items.map((i) => i.note.id))];
-    const notes = noteIds.length === 1 ? 'this note' : `${noteIds.length} notes`;
-    showAlert(`Delete ${notes}?`, 'Every card made from the selected notes is deleted too.', [
-      { text: 'Cancel', style: 'cancel' },
+    showAlert(`${noteIds.length}件のノートを削除しますか？`, '選んだノートから作られたカードもすべて削除されます。', [
+      { text: 'キャンセル', style: 'cancel' },
       {
-        text: 'Delete',
+        text: '削除',
         style: 'destructive',
         onPress: async () => {
           await repo?.deleteNotes(noteIds);
@@ -122,19 +122,19 @@ export default function BrowseScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
-      <ScreenHeader title="Browse">
+      <ScreenHeader title="カード">
         <TextButton
-          label={selecting ? 'Cancel' : 'Select'}
+          label={selecting ? 'キャンセル' : '選択'}
           onPress={() => (selecting ? endSelection() : setSelecting(true))}
         />
       </ScreenHeader>
 
       <View style={styles.search}>
         <TextField
-          accessibilityLabel="Search cards"
+          accessibilityLabel="カードを検索"
           value={query}
           onChangeText={setQuery}
-          placeholder="Search, or try deck: and tag:"
+          placeholder="検索（deck: や tag: も使えます）"
           autoCapitalize="none"
           autoCorrect={false}
           style={styles.searchInput}
@@ -144,18 +144,18 @@ export default function BrowseScreen() {
         </View>
         {query.length > 0 && (
           <View style={styles.searchClear}>
-            <IconButton icon={X} label="Clear search" color={theme.textMuted} onPress={() => setQuery('')} />
+            <IconButton icon={X} label="検索を消す" color={theme.textMuted} onPress={() => setQuery('')} />
           </View>
         )}
       </View>
 
       {selectedIds.size > 0 ? (
         <View style={styles.bulkBar}>
-          <Text style={[styles.bulkCount, { color: theme.text }]}>{selectedIds.size} selected</Text>
-          <IconButton icon={PauseCircle} label="Suspend" onPress={() => void bulkSuspend(true)} />
-          <IconButton icon={PlayCircle} label="Unsuspend" onPress={() => void bulkSuspend(false)} />
-          <IconButton icon={Flag} label="Flag red" color={FLAG_COLORS[1].color} onPress={() => void bulkFlag(1)} />
-          <IconButton icon={Trash2} label="Delete notes" color={theme.againRed} onPress={bulkDelete} />
+          <Text style={[styles.bulkCount, { color: theme.text }]}>{selectedIds.size}枚を選択中</Text>
+          <IconButton icon={PauseCircle} label="保留" onPress={() => void bulkSuspend(true)} />
+          <IconButton icon={PlayCircle} label="保留を解除" onPress={() => void bulkSuspend(false)} />
+          <IconButton icon={Flag} label="赤い旗を付ける" color={FLAG_COLORS[1].color} onPress={() => void bulkFlag(1)} />
+          <IconButton icon={Trash2} label="ノートを削除" color={theme.againRed} onPress={bulkDelete} />
         </View>
       ) : (
         <ScrollView
@@ -184,7 +184,7 @@ export default function BrowseScreen() {
         ListHeaderComponent={
           filtered.length > 0 ? (
             <Text style={[styles.resultCount, { color: theme.textMuted }]}>
-              {filtered.length} {filtered.length === 1 ? 'card' : 'cards'}
+              {filtered.length}枚
             </Text>
           ) : undefined
         }
@@ -192,12 +192,12 @@ export default function BrowseScreen() {
           allItems ? (
             <View style={styles.empty}>
               <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                {allItems.length === 0 ? 'No cards yet' : 'No matching cards'}
+                {allItems.length === 0 ? 'カードがまだありません' : '一致するカードがありません'}
               </Text>
               <Text style={[styles.emptyText, { color: theme.textMuted }]}>
                 {allItems.length === 0
-                  ? 'Add a card or import a deck from the Decks tab.'
-                  : 'Clear the search, or use a filter such as is:due or tag:cardiology.'}
+                  ? '「デッキ」タブからカードを追加するか、デッキを読み込んでください。'
+                  : '検索を消すか、is:due や tag:英語 のような条件を試してください。'}
               </Text>
             </View>
           ) : undefined
@@ -206,7 +206,7 @@ export default function BrowseScreen() {
           const selected = selectedIds.has(item.card.id);
           const state = cardState(item.card, theme);
           const back = previewText(item.note.flds[1]);
-          const details = [item.deck.name.split('::').pop(), ...item.note.tags.slice(0, 2).map((t) => `#${t}`)];
+          const details = [displayName(item.deck.name.split('::').pop()!), ...item.note.tags.slice(0, 2).map((t) => `#${t}`)];
           return (
             <Pressable
               accessibilityRole="button"
@@ -226,7 +226,7 @@ export default function BrowseScreen() {
               {selecting && <SelectMark selected={selected} />}
               <View style={styles.rowBody}>
                 <Text style={[styles.front, { color: theme.text }]} numberOfLines={2}>
-                  {previewText(item.note.flds[0]) || 'Empty front'}
+                  {previewText(item.note.flds[0]) || '（表面が空です）'}
                 </Text>
                 {back.length > 0 && (
                   <Text style={[styles.back, { color: theme.textSecondary }]} numberOfLines={1}>
@@ -241,7 +241,7 @@ export default function BrowseScreen() {
                 <Text style={[styles.state, { color: state.color }]}>{state.label}</Text>
                 {item.card.flags > 0 && (
                   <Flag
-                    accessibilityLabel={`${FLAG_COLORS[item.card.flags].name} flag`}
+                    accessibilityLabel={`${FLAG_COLORS[item.card.flags].name}の旗`}
                     size={14}
                     color={FLAG_COLORS[item.card.flags].color}
                     fill={FLAG_COLORS[item.card.flags].color}

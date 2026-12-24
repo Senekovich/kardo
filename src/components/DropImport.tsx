@@ -55,7 +55,7 @@ export function DropImport() {
         void importDecks(decks);
       } else {
         setPhase('idle');
-        showAlert('Not an Anki deck', 'Drop a file that ends in .apkg or .colpkg.');
+        showAlert('Ankiのデッキではありません', '.apkgか.colpkgのファイルをドロップしてください。');
       }
     };
 
@@ -82,10 +82,10 @@ export function DropImport() {
         <Download size={32} color={theme.accent} />
       )}
       <Text style={[styles.title, { color: theme.text }]}>
-        {phase === 'importing' ? 'Importing...' : 'Drop to import'}
+        {phase === 'importing' ? '読み込み中...' : 'ドロップして読み込む'}
       </Text>
       {phase === 'dragging' && (
-        <Text style={[styles.hint, { color: theme.textSecondary }]}>Anki decks, .apkg or .colpkg</Text>
+        <Text style={[styles.hint, { color: theme.textSecondary }]}>Ankiのデッキ（.apkg / .colpkg）</Text>
       )}
     </View>
   );
@@ -100,6 +100,6 @@ const styles = StyleSheet.create({
     padding: 32,
     opacity: 0.96,
   },
-  title: { fontFamily: FONTS.serif, fontSize: 34 },
+  title: { fontFamily: FONTS.serifJapanese, fontSize: 34 },
   hint: { fontFamily: FONTS.sans, fontSize: 15 },
 });

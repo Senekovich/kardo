@@ -68,7 +68,7 @@ export function CardWebView({ html, baseUrl, backgroundColor, onMessage }: CardW
         {React.createElement('iframe', {
           ref: frameRef,
           srcDoc: frameHtml,
-          title: 'Card',
+          title: 'カード',
           // No allow-same-origin: scripts in imported decks must not reach the collection.
           sandbox: 'allow-scripts',
           style: {

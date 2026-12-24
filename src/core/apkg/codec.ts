@@ -342,7 +342,7 @@ export async function importApkgBuffer(
     sourceFormat = 'anki2';
     sqliteBytes = archive['collection.anki2'];
   } else {
-    throw new Error('Invalid .apkg/.colpkg archive: no Anki SQLite collection found.');
+    throw new Error('Ankiのデッキファイルではないか、ファイルが壊れています。');
   }
 
   const srcDb = options?.openTempDb
@@ -758,7 +758,7 @@ async function replaceCollection(repo: AnkiRepository, sqliteBytes: Uint8Array):
   const srcDb = await openTempMemoryDriver(sqliteBytes);
   try {
     const col = await srcDb.getFirst<Record<string, unknown>>('SELECT * FROM col');
-    if (!col || !String(col.models)) throw new Error('This backup is in a format Kardo cannot read.');
+    if (!col || !String(col.models)) throw new Error('このバックアップはKardoで読み込めない形式です。');
 
     await repo.db.withTransaction(async () => {
       await repo.db.run('DELETE FROM graves');

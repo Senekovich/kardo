@@ -26,7 +26,7 @@ export function ScreenHeader({ title, children }: { title: string; children?: Re
   const { theme } = useCollection();
   return (
     <View style={styles.header}>
-      <Text accessibilityRole="header" style={[styles.headerTitle, { color: theme.text }]}>
+      <Text accessibilityRole="header" style={[styles.headerTitle, title === 'Kardo' && styles.brand, { color: theme.text }]}>
         {title}
       </Text>
       {children}
@@ -259,9 +259,9 @@ export function Stepper({ label, value, onStep }: StepperProps) {
   const { theme } = useCollection();
   return (
     <View style={styles.stepper}>
-      <IconButton icon={Minus} label={`Decrease ${label}`} onPress={() => onStep(-1)} />
+      <IconButton icon={Minus} label={`${label}を減らす`} onPress={() => onStep(-1)} />
       <Text style={[styles.stepperValue, { color: theme.text }]}>{value}</Text>
-      <IconButton icon={Plus} label={`Increase ${label}`} onPress={() => onStep(1)} />
+      <IconButton icon={Plus} label={`${label}を増やす`} onPress={() => onStep(1)} />
     </View>
   );
 }
@@ -292,7 +292,7 @@ export function Sheet({ visible, title, onClose, children }: SheetProps) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetRoot}>
-        <Pressable accessibilityLabel="Close" style={styles.backdrop} onPress={onClose} />
+        <Pressable accessibilityLabel="閉じる" style={styles.backdrop} onPress={onClose} />
         <Animated.View
           style={[
             styles.sheet,
@@ -307,7 +307,7 @@ export function Sheet({ visible, title, onClose, children }: SheetProps) {
             <Text accessibilityRole="header" numberOfLines={1} style={[styles.sheetTitle, { color: theme.text }]}>
               {title}
             </Text>
-            <IconButton icon={X} label="Close" onPress={onClose} />
+            <IconButton icon={X} label="閉じる" onPress={onClose} />
           </View>
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {children}
@@ -345,7 +345,7 @@ export function PageModal({ visible, title, subtitle, onClose, footer, children 
               {subtitle}
             </Text>
           </View>
-          <IconButton icon={X} label="Close" onPress={onClose} />
+          <IconButton icon={X} label="閉じる" onPress={onClose} />
         </View>
         <ScrollView contentContainerStyle={styles.pageBody} keyboardShouldPersistTaps="handled">
           {children}
@@ -433,7 +433,8 @@ const styles = StyleSheet.create({
     paddingRight: 12,
     paddingTop: 6,
   },
-  headerTitle: { flex: 1, fontFamily: FONTS.serif, fontSize: 38, lineHeight: 46, letterSpacing: -0.5 },
+  headerTitle: { flex: 1, fontFamily: FONTS.serifJapanese, fontSize: 30, lineHeight: 46 },
+  brand: { fontFamily: FONTS.serif, fontSize: 38, letterSpacing: -0.5 },
   sectionTitle: {
     fontFamily: FONTS.sansSemi,
     fontSize: 14,
@@ -496,7 +497,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   page: { flex: 1 },
-  pageTitle: { fontFamily: FONTS.serif, fontSize: 32, lineHeight: 38, letterSpacing: -0.4 },
+  pageTitle: { fontFamily: FONTS.serifJapanese, fontSize: 26, lineHeight: 38 },
   pageBody: { paddingHorizontal: 16, paddingBottom: 40 },
   pageFooter: { paddingHorizontal: 16, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },

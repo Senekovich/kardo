@@ -13,7 +13,7 @@ interface AlertRequest {
 let present: ((request: AlertRequest) => void) | null = null;
 
 /** React Native Web ships Alert.alert as an empty function, so the web app draws its own dialog. */
-export function showAlert(title: string, message?: string, buttons: AlertButton[] = [{ text: 'OK' }]): void {
+export function showAlert(title: string, message?: string, buttons: AlertButton[] = [{ text: '閉じる' }]): void {
   if (Platform.OS === 'web') present?.({ title, message, buttons });
   else Alert.alert(title, message, buttons);
 }
@@ -53,7 +53,7 @@ export function AlertHost() {
               <Button
                 key={button.text}
                 grow={current.buttons.length === 2}
-                label={button.text ?? 'OK'}
+                label={button.text ?? '閉じる'}
                 kind={button.style === 'destructive' ? 'danger' : button.style === 'cancel' ? 'secondary' : 'primary'}
                 onPress={() => choose(button)}
               />

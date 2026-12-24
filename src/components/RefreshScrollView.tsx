@@ -81,11 +81,11 @@ export function RefreshScrollView({ onRefresh, children, ...props }: RefreshScro
         style={[styles.indicator, { height: refreshing ? 48 : pull, opacity: refreshing ? 1 : pull / TRIGGER }]}
       >
         {refreshing ? (
-          <ActivityIndicator accessibilityLabel="Refreshing" size="small" color={theme.accent} />
+          <ActivityIndicator accessibilityLabel="更新中" size="small" color={theme.accent} />
         ) : (
           pull > 0 && (
             <Text style={[styles.label, { color: theme.textMuted }]}>
-              {pull >= TRIGGER ? 'Release to refresh' : 'Pull to refresh'}
+              {pull >= TRIGGER ? '指を離すと更新' : '引っ張って更新'}
             </Text>
           )
         )}

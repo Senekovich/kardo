@@ -47,11 +47,11 @@ export class KardoServer {
         headers: { ...(this.key ? { Authorization: `Bearer ${this.key}` } : {}), ...init.headers },
       });
     } catch {
-      throw new ServerError(0, 'The server could not be reached. Check your connection.');
+      throw new ServerError(0, 'サーバーに接続できません。通信状況を確認してください。');
     }
     if (response.ok) return response;
     const body = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new ServerError(response.status, body?.error ?? `The server answered with error ${response.status}.`);
+    throw new ServerError(response.status, body?.error ?? `サーバーでエラーが起きました（${response.status}）。`);
   }
 
   private async send<T>(method: string, path: string, body?: unknown): Promise<T> {

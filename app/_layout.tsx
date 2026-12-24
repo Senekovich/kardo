@@ -16,7 +16,7 @@ import { DropImport } from '@/components/DropImport';
 import { Button } from '@/components/ui';
 import { CollectionProvider, useCollection } from '@/state/CollectionContext';
 import { ServerProvider } from '@/state/ServerContext';
-import { FONTS } from '@/theme/tokens';
+import { FONTS, JAPANESE_WEB_FACES } from '@/theme/tokens';
 
 function RootNavigator() {
   const { ready, initError, retryInit, theme } = useCollection();
@@ -38,14 +38,14 @@ function RootNavigator() {
     <View style={[styles.boot, { backgroundColor: theme.bg }]}>
       {initError ? (
         <>
-          <Text style={[styles.bootTitle, { color: theme.text }]}>Your collection could not be opened</Text>
+          <Text style={[styles.bootTitle, { color: theme.text }]}>データを開けませんでした</Text>
           <Text style={[styles.bootText, { color: theme.textMuted }]}>{initError}</Text>
-          <Button label="Try again" onPress={retryInit} />
+          <Button label="もう一度試す" onPress={retryInit} />
         </>
       ) : (
         <>
           <ActivityIndicator size="small" color={theme.accent} />
-          <Text style={[styles.bootText, { color: theme.textMuted }]}>Opening collection...</Text>
+          <Text style={[styles.bootText, { color: theme.textMuted }]}>データを開いています...</Text>
         </>
       )}
     </View>
@@ -126,6 +126,7 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
+      {Platform.OS === 'web' && React.createElement('style', null, JAPANESE_WEB_FACES)}
       <CollectionProvider>
         <ServerProvider>
           <RootNavigator />
@@ -144,7 +145,7 @@ const styles = StyleSheet.create({
     gap: 14,
     padding: 32,
   },
-  bootTitle: { fontFamily: FONTS.serif, fontSize: 30, textAlign: 'center' },
+  bootTitle: { fontFamily: FONTS.serifJapanese, fontSize: 30, textAlign: 'center' },
   bootText: { fontFamily: FONTS.sans, fontSize: 14, textAlign: 'center' },
   phoneStage: {
     flex: 1,

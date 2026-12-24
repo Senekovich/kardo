@@ -28,42 +28,42 @@ async function passOnKey(key: string) {
 }
 
 const THEME_OPTIONS: { id: ThemeMode; label: string; left: typeof LIGHT_PALETTE; right: typeof LIGHT_PALETTE }[] = [
-  { id: 'system', label: 'System', left: LIGHT_PALETTE, right: DARK_PALETTE },
-  { id: 'light', label: 'Paper', left: LIGHT_PALETTE, right: LIGHT_PALETTE },
-  { id: 'dark', label: 'Obsidian', left: DARK_PALETTE, right: DARK_PALETTE },
-  { id: 'oled', label: 'Black', left: OLED_PALETTE, right: OLED_PALETTE },
+  { id: 'system', label: '自動', left: LIGHT_PALETTE, right: DARK_PALETTE },
+  { id: 'light', label: 'ペーパー', left: LIGHT_PALETTE, right: LIGHT_PALETTE },
+  { id: 'dark', label: 'ダーク', left: DARK_PALETTE, right: DARK_PALETTE },
+  { id: 'oled', label: 'ブラック', left: OLED_PALETTE, right: OLED_PALETTE },
 ];
 
 const GESTURE_ACTIONS: { id: GestureAction; label: string }[] = [
-  { id: 'none', label: 'Off' },
-  { id: 'flip_or_good', label: 'Show answer, then Good' },
-  { id: 'again', label: 'Again' },
-  { id: 'hard', label: 'Hard' },
-  { id: 'good', label: 'Good' },
-  { id: 'easy', label: 'Easy' },
-  { id: 'undo', label: 'Undo' },
-  { id: 'toggle_whiteboard', label: 'Whiteboard' },
-  { id: 'bury_card', label: 'Bury card' },
-  { id: 'suspend_card', label: 'Suspend card' },
-  { id: 'flag_red', label: 'Red flag' },
-  { id: 'play_audio', label: 'Replay audio' },
+  { id: 'none', label: 'なし' },
+  { id: 'flip_or_good', label: '解答を表示、次に「正解」' },
+  { id: 'again', label: 'もう一度' },
+  { id: 'hard', label: '難しい' },
+  { id: 'good', label: '正解' },
+  { id: 'easy', label: '簡単' },
+  { id: 'undo', label: '元に戻す' },
+  { id: 'toggle_whiteboard', label: '手書き' },
+  { id: 'bury_card', label: '明日まで延期' },
+  { id: 'suspend_card', label: 'カードを保留' },
+  { id: 'flag_red', label: '赤い旗を付ける' },
+  { id: 'play_audio', label: '音声をもう一度再生' },
 ];
 
 type GestureKey = keyof AppPreferences['gestures'];
 
 const GESTURES: { id: GestureKey; label: string }[] = [
-  { id: 'swipeLeft', label: 'Swipe left' },
-  { id: 'swipeRight', label: 'Swipe right' },
-  { id: 'swipeUp', label: 'Swipe up' },
-  { id: 'swipeDown', label: 'Swipe down' },
-  { id: 'doubleTap', label: 'Double tap' },
+  { id: 'swipeLeft', label: '左にスワイプ' },
+  { id: 'swipeRight', label: '右にスワイプ' },
+  { id: 'swipeUp', label: '上にスワイプ' },
+  { id: 'swipeDown', label: '下にスワイプ' },
+  { id: 'doubleTap', label: 'ダブルタップ' },
 ];
 
 const REVIEW_SWITCHES = [
-  { key: 'showButtonTimes', label: 'Next interval on answer buttons' },
-  { key: 'showRemainingCounts', label: 'Remaining cards' },
-  { key: 'showAnswerTimer', label: 'Answer timer' },
-  { key: 'autoplayAudio', label: 'Play audio automatically' },
+  { key: 'showButtonTimes', label: '回答ボタンに次の間隔を表示' },
+  { key: 'showRemainingCounts', label: '残りの枚数を表示' },
+  { key: 'showAnswerTimer', label: '回答時間を表示' },
+  { key: 'autoplayAudio', label: '音声を自動で再生' },
 ] as const;
 
 function describeBackup(name: string): { label: string; hint: string } {
@@ -71,8 +71,8 @@ function describeBackup(name: string): { label: string; hint: string } {
   if (!match) return { label: name, hint: '' };
   const [, reason, date, h, m, s] = match;
   return {
-    label: new Date(`${date}T${h}:${m}:${s}Z`).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
-    hint: reason === 'prerestore' ? 'Before restoring a backup' : 'Before a full sync',
+    label: new Date(`${date}T${h}:${m}:${s}Z`).toLocaleString('ja', { dateStyle: 'medium', timeStyle: 'short' }),
+    hint: reason === 'prerestore' ? 'バックアップ復元の直前' : '全体同期の直前',
   };
 }
 
@@ -98,35 +98,35 @@ export default function SettingsScreen() {
 
   const confirmRestore = (name: string) =>
     showAlert(
-      'Restore this backup?',
-      `Your collection goes back to ${describeBackup(name).label}. The current one is saved as a backup first.`,
+      'このバックアップを復元しますか？',
+      `${describeBackup(name).label}の状態に戻します。今の状態は先にバックアップとして保存されます。`,
       [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Restore', onPress: () => void restoreBackup(name) },
+        { text: 'キャンセル', style: 'cancel' },
+        { text: '復元', onPress: () => void restoreBackup(name) },
       ]
     );
 
   const confirmSignOut = () =>
-    showAlert('Sign out?', 'You need your personal key to sign in again. Decks and records stay on this device.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', onPress: () => void signOut() },
+    showAlert('サインアウトしますか？', '次にサインインするときは個人キーが必要です。デッキと学習記録はこの端末に残ります。', [
+      { text: 'キャンセル', style: 'cancel' },
+      { text: 'サインアウト', onPress: () => void signOut() },
     ]);
 
   const confirmDeleteAccount = () =>
     showAlert(
-      'Delete your account?',
-      'Your name and study records are deleted from the server. Decks you shared stay available until you or an admin deletes them. Nothing on this device changes.',
+      'アカウントを削除しますか？',
+      '名前と学習記録をサーバーから削除します。共有したデッキは、管理者が削除するまで残ります。この端末の中身は変わりません。',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'キャンセル', style: 'cancel' },
         {
-          text: 'Delete',
+          text: '削除',
           style: 'destructive',
           onPress: async () => {
             try {
               await server!.deleteAccount();
               await signOut();
             } catch (err) {
-              showAlert('Delete failed', (err as Error).message);
+              showAlert('削除できませんでした', (err as Error).message);
             }
           },
         },
@@ -137,18 +137,18 @@ export default function SettingsScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
-      <ScreenHeader title="Settings" />
+      <ScreenHeader title="設定" />
       <ScrollView
         contentContainerStyle={styles.body}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        <SectionTitle>Shared decks and sync</SectionTitle>
+        <SectionTitle>共有デッキと同期</SectionTitle>
         <Group>
           <Row
             first
-            label="Shared decks"
-            hint={account ? `Joined as ${account.name}` : 'Join to download decks and sync your study records'}
+            label="共有デッキ"
+            hint={account ? `${account.name}として参加中` : '参加するとデッキが届き、学習記録を同期できます'}
             onPress={() => router.push('/shared')}
           >
             <ChevronRight size={16} color={theme.textMuted} />
@@ -156,39 +156,39 @@ export default function SettingsScreen() {
           {account && (
             <>
               <Row
-                label="Sync study records"
+                label="デッキと学習記録の同期"
                 hint={
                   lastSync
-                    ? `Last synced ${new Date(lastSync).toLocaleTimeString(undefined, { timeStyle: 'short' })}`
-                    : 'Only for shared decks'
+                    ? `最終同期 ${new Date(lastSync).toLocaleTimeString('ja', { timeStyle: 'short' })}`
+                    : '共有デッキだけが対象です'
                 }
                 onPress={syncing ? undefined : () => void syncNow()}
               >
-                <Text style={[styles.value, { color: theme.accent }]}>{syncing ? 'Syncing...' : 'Sync now'}</Text>
+                <Text style={[styles.value, { color: theme.accent }]}>{syncing ? '同期中...' : '今すぐ同期'}</Text>
               </Row>
               <Row
-                label="Show personal key"
-                hint="Signs you in on another device"
+                label="個人キーを表示"
+                hint="別の端末でサインインするときに使います"
                 onPress={() =>
                   showAlert(
-                    'Your personal key',
-                    `${account.key}\n\nOn your other device, open Shared decks, choose "I already joined on another device" and enter this key. Keep a copy, because it cannot be recovered. Anyone who has it can use your account.`,
+                    'あなたの個人キー',
+                    `${account.key}\n\n別の端末で「共有デッキ」を開き、「別の端末で参加済みの方」を選んで、このキーを入力してください。再発行できないので控えておいてください。このキーを知っている人は誰でもあなたのアカウントを使えます。`,
                     [
-                      { text: Platform.OS === 'web' ? 'Copy' : 'Send', onPress: () => void passOnKey(account.key) },
-                      { text: 'OK' },
+                      { text: Platform.OS === 'web' ? 'コピー' : '送る', onPress: () => void passOnKey(account.key) },
+                      { text: '閉じる' },
                     ]
                   )
                 }
               >
                 <ChevronRight size={16} color={theme.textMuted} />
               </Row>
-              <Row label="Sign out" onPress={confirmSignOut} />
-              <Row label="Delete account" onPress={confirmDeleteAccount} />
+              <Row label="サインアウト" onPress={confirmSignOut} />
+              <Row label="アカウントを削除" onPress={confirmDeleteAccount} />
             </>
           )}
         </Group>
 
-        <SectionTitle>Appearance</SectionTitle>
+        <SectionTitle>外観</SectionTitle>
         <Group>
           <View style={styles.themes}>
             {THEME_OPTIONS.map(({ id, label, left, right }) => {
@@ -198,7 +198,7 @@ export default function SettingsScreen() {
                   key={id}
                   accessibilityRole="radio"
                   accessibilityState={{ checked: active }}
-                  accessibilityLabel={`${label} theme`}
+                  accessibilityLabel={`テーマ: ${label}`}
                   onPress={() => void updatePreferences({ themeMode: id })}
                   style={styles.theme}
                 >
@@ -216,9 +216,9 @@ export default function SettingsScreen() {
               );
             })}
           </View>
-          <Row label="Card text size">
+          <Row label="カードの文字サイズ">
             <Stepper
-              label="card text size"
+              label="カードの文字サイズ"
               value={`${Math.round(preferences.cardFontScale * 100)}%`}
               onStep={(direction) => {
                 const tenths = Math.round(preferences.cardFontScale * 10) + direction;
@@ -228,7 +228,7 @@ export default function SettingsScreen() {
           </Row>
         </Group>
 
-        <SectionTitle>While studying</SectionTitle>
+        <SectionTitle>学習中</SectionTitle>
         <Group>
           {REVIEW_SWITCHES.map(({ key, label }, i) => (
             <Row key={key} first={i === 0} label={label}>
@@ -240,9 +240,9 @@ export default function SettingsScreen() {
             </Row>
           ))}
           {Platform.OS !== 'web' && (
-            <Row label="Haptic feedback">
+            <Row label="振動">
               <Toggle
-                label="Haptic feedback"
+                label="振動"
                 value={preferences.hapticsEnabled}
                 onChange={(hapticsEnabled) => void updatePreferences({ hapticsEnabled })}
               />
@@ -250,7 +250,7 @@ export default function SettingsScreen() {
           )}
         </Group>
 
-        <SectionTitle>Gestures on the card</SectionTitle>
+        <SectionTitle>カードの操作</SectionTitle>
         <Group>
           {GESTURES.map(({ id, label }, i) => (
             <Row key={id} first={i === 0} label={label} onPress={() => setEditingGesture(id)}>
@@ -260,19 +260,19 @@ export default function SettingsScreen() {
           ))}
         </Group>
 
-        <SectionTitle>Your collection</SectionTitle>
+        <SectionTitle>データ</SectionTitle>
         <Group>
           <Row
             first
-            label="Import a deck"
-            hint={CAN_DROP_FILES ? '.apkg or .colpkg. You can also drop files anywhere on the page.' : '.apkg or .colpkg'}
+            label="デッキを読み込む"
+            hint={CAN_DROP_FILES ? '.apkg / .colpkg。画面にファイルをドロップしても読み込めます。' : '.apkg / .colpkg'}
             onPress={() => void importPackage()}
           >
             <ChevronRight size={16} color={theme.textMuted} />
           </Row>
           <Row
-            label="Export everything"
-            hint="One .colpkg file with cards, history and media"
+            label="すべて書き出す"
+            hint="カード、履歴、画像と音声を1つの.colpkgにまとめます"
             onPress={() => void exportDeckApkg(undefined, 'kardo-backup', true)}
           >
             <ChevronRight size={16} color={theme.textMuted} />
@@ -281,13 +281,13 @@ export default function SettingsScreen() {
 
         {backups.length > 0 && (
           <>
-            <SectionTitle>Automatic backups</SectionTitle>
+            <SectionTitle>自動バックアップ</SectionTitle>
             <Group>
               {backups.map(({ name }, i) => {
                 const { label, hint } = describeBackup(name);
                 return (
                   <Row key={name} first={i === 0} label={label} hint={hint} onPress={() => confirmRestore(name)}>
-                    <Text style={[styles.value, { color: theme.accent }]}>Restore</Text>
+                    <Text style={[styles.value, { color: theme.accent }]}>復元</Text>
                   </Row>
                 );
               })}

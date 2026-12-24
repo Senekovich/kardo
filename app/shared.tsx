@@ -43,7 +43,7 @@ function JoinForm() {
   const submit = async () => {
     if (hasKey && code.replace(/[^a-z0-9]/gi, '').length !== PERSONAL_KEY_LENGTH) {
       setError(
-        'This is not a personal key. Invite and admin codes only work when you join for the first time. On the device where you joined, open Settings and tap Show personal key.'
+        'これは個人キーではありません。招待コードと管理者コードは、最初に参加するときだけ使えます。参加済みの端末で「設定」を開き、「個人キーを表示」を押してください。'
       );
       return;
     }
@@ -61,12 +61,12 @@ function JoinForm() {
     <View style={styles.form}>
       <Text style={[styles.text, { color: theme.textSecondary }]}>
         {hasKey
-          ? 'On the device where you joined, open Settings and tap Show personal key. Enter that key here, not the invite or admin code.'
-          : 'Download decks that others share, and keep your study records for them on all your devices. Your other decks never leave this device.'}
+          ? '参加済みの端末で「設定」を開き、「個人キーを表示」を押してください。招待コードや管理者コードではなく、そのキーをここに入力します。'
+          : '参加すると、共有デッキが自動でこの端末に届き、学習記録を自分の端末どうしで同期できます。自分で作ったデッキが勝手に送られることはありません。'}
       </Text>
       <TextField
-        accessibilityLabel={hasKey ? 'Personal key' : 'Invite code'}
-        placeholder={hasKey ? 'Personal key' : 'Invite code'}
+        accessibilityLabel={hasKey ? '個人キー' : '招待コード'}
+        placeholder={hasKey ? '個人キー' : '招待コード'}
         autoCapitalize="none"
         autoCorrect={false}
         value={code}
@@ -74,8 +74,8 @@ function JoinForm() {
       />
       {!hasKey && (
         <TextField
-          accessibilityLabel="Name"
-          placeholder="Name shown next to decks you share"
+          accessibilityLabel="名前"
+          placeholder="名前（共有したデッキに表示されます）"
           maxLength={40}
           value={name}
           onChangeText={setName}
@@ -87,13 +87,13 @@ function JoinForm() {
         </Text>
       )}
       <Button
-        label={hasKey ? 'Sign in' : 'Join'}
+        label={hasKey ? 'サインイン' : '参加する'}
         disabled={busy || !code.trim() || (!hasKey && !name.trim())}
         onPress={() => void submit()}
       />
       <Button
         kind="secondary"
-        label={hasKey ? 'Join with an invite code' : 'I already joined on another device'}
+        label={hasKey ? '招待コードで参加する' : '別の端末で参加済みの方'}
         onPress={() => {
           setHasKey(!hasKey);
           setCode('');
@@ -134,21 +134,21 @@ function DeckList() {
   const confirmDelete = (ids: string[]) => {
     const [first] = list!.decks.filter((deck) => ids.includes(deck.id));
     showAlert(
-      ids.length === 1 ? 'Delete this shared deck?' : `Delete ${ids.length} shared decks?`,
-      `${ids.length === 1 ? `"${first.name}"` : 'These decks'} and everyone's study records for ${ids.length === 1 ? 'it' : 'them'} are deleted from the server right away. Copies that people downloaded stay on their devices.`,
+      ids.length === 1 ? 'この共有デッキを削除しますか？' : `${ids.length}個の共有デッキを削除しますか？`,
+      `${ids.length === 1 ? `「${first.name}」` : '選んだデッキ'}と全員の学習記録を、サーバーからすぐに削除します。ダウンロード済みの人には、次の同期のときに端末からも削除するか確認が出ます。`,
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'キャンセル', style: 'cancel' },
         {
-          text: 'Delete',
+          text: '削除',
           style: 'destructive',
           onPress: async () => {
             try {
               for (const id of ids) await server!.deleteDeck(id);
             } catch (err) {
-              showAlert('Delete failed', (err as Error).message);
+              showAlert('削除できませんでした', (err as Error).message);
             }
             setSelected(null);
-            await load();
+            await refresh();
           },
         },
       ]
@@ -161,7 +161,7 @@ function DeckList() {
     setSelected((prev) => (prev!.includes(id) ? prev!.filter((other) => other !== id) : [...prev!, id]));
 
   const describe = (deck: SharedDeck) =>
-    [`${deck.cards} ${deck.cards === 1 ? 'card' : 'cards'}`, formatSize(deck.bytes), deck.ownerName].filter(Boolean).join(', ');
+    [`${deck.cards}枚`, formatSize(deck.bytes), deck.ownerName].filter(Boolean).join('、');
 
   return (
     <RefreshScrollView contentContainerStyle={styles.body} onRefresh={refresh}>
@@ -175,24 +175,24 @@ function DeckList() {
           <Text accessibilityRole="alert" style={[styles.text, { color: theme.againRed }]}>
             {error}
           </Text>
-          <Button kind="secondary" label="Try again" onPress={() => void load()} />
+          <Button kind="secondary" label="もう一度試す" onPress={() => void load()} />
         </View>
       )}
       {!list && !error && <ActivityIndicator size="small" color={theme.accent} style={styles.notice} />}
       {list?.decks.length === 0 && (
         <Text style={[styles.text, styles.notice, { color: theme.textSecondary }]}>
-          Nothing is shared yet. To share a deck, open its options on the Decks tab and choose Share with everyone.
+          共有デッキはまだありません。共有するには、「デッキ」タブでデッキの「…」を押して「みんなに共有」を選びます。
         </Text>
       )}
       {list && list.decks.length > 0 && (
         <>
           <View style={styles.listHeader}>
             <View style={styles.listTitle}>
-              <SectionTitle>{selected ? `${selected.length} selected` : 'Decks'}</SectionTitle>
+              <SectionTitle>{selected ? `${selected.length}個を選択中` : 'デッキ'}</SectionTitle>
             </View>
-            {selected && <TextButton label="Select all" onPress={() => setSelected(deletable)} />}
+            {selected && <TextButton label="すべて選択" onPress={() => setSelected(deletable)} />}
             {deletable.length > 1 && (
-              <TextButton label={selected ? 'Cancel' : 'Select'} onPress={() => setSelected(selected ? null : [])} />
+              <TextButton label={selected ? 'キャンセル' : '選択'} onPress={() => setSelected(selected ? null : [])} />
             )}
           </View>
           <Group>
@@ -218,15 +218,15 @@ function DeckList() {
                     <Text accessibilityLiveRegion="polite" style={[styles.status, { color: theme.accent }]}>
                       {transfer.label}
                     </Text>
-                  ) : linked?.version === deck.version ? (
-                    <Text style={[styles.status, { color: theme.textMuted }]}>On this device</Text>
-                  ) : linked ? (
-                    <Button kind="secondary" label="Update" onPress={() => void download(deck)} />
+                  ) : linked?.version === deck.version && !linked.removed ? (
+                    <Text style={[styles.status, { color: theme.textMuted }]}>この端末にあります</Text>
+                  ) : linked && !linked.removed ? (
+                    <Button kind="secondary" label="更新" onPress={() => void download(deck)} />
                   ) : (
                     <IconButton
                       icon={Download}
                       color={theme.accent}
-                      label={`Download ${deck.name}`}
+                      label={`${deck.name}をダウンロード`}
                       onPress={() => void download(deck)}
                     />
                   )}
@@ -234,7 +234,7 @@ function DeckList() {
                     <IconButton
                       icon={Trash2}
                       color={theme.textMuted}
-                      label={`Delete ${deck.name} from the server`}
+                      label={`${deck.name}をサーバーから削除`}
                       onPress={() => confirmDelete([deck.id])}
                     />
                   )}
@@ -247,7 +247,7 @@ function DeckList() {
               <Button
                 kind="danger"
                 icon={Trash2}
-                label={`Delete ${selected.length} ${selected.length === 1 ? 'deck' : 'decks'}`}
+                label={`${selected.length}個を削除`}
                 disabled={selected.length === 0}
                 onPress={() => confirmDelete(selected)}
               />
@@ -257,7 +257,7 @@ function DeckList() {
       )}
       {list && (
         <Text style={[styles.text, styles.notice, { color: theme.textMuted }]}>
-          {formatSize(list.usedBytes)} of {formatSize(list.maxBytes)} used
+          使用量 {formatSize(list.usedBytes)} / {formatSize(list.maxBytes)}
         </Text>
       )}
     </RefreshScrollView>
@@ -274,11 +274,11 @@ export default function SharedDecksScreen() {
       <View style={styles.back}>
         <IconButton
           icon={ChevronLeft}
-          label="Back"
+          label="戻る"
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
         />
       </View>
-      <ScreenHeader title="Shared decks" />
+      <ScreenHeader title="共有デッキ" />
       {account ? <DeckList /> : <JoinForm />}
     </SafeAreaView>
   );

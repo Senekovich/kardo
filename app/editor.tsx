@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { showAlert } from '@/components/AppAlert';
 import { Button, Group, IconButton, OptionSheet, Row, TextField } from '@/components/ui';
 import { saveMediaFile } from '@/core/storage/mediaAndBackups';
+import { displayName } from '@/core/displayName';
 import { useCollection } from '@/state/CollectionContext';
 import { FONTS } from '@/theme/tokens';
 
@@ -83,10 +84,10 @@ export default function NoteEditorModal() {
     (editingNoteId !== null && draft.deckId !== saved.deckId);
 
   const allowLeaving = usePreventRemove(hasUnsavedChanges, ({ repeat }) => {
-    showAlert('Discard your changes?', 'This note has not been saved.', [
-      { text: 'Keep editing', style: 'cancel' },
+    showAlert('変更を破棄しますか？', 'このノートはまだ保存されていません。', [
+      { text: '編集を続ける', style: 'cancel' },
       {
-        text: 'Discard',
+        text: '破棄',
         style: 'destructive',
         onPress: () => {
           setSaved(draft);
@@ -146,14 +147,14 @@ export default function NoteEditorModal() {
       await saveMediaFile(filename, bytes);
       wrapSelection(`<img src="${filename}">`, '');
     } catch (err) {
-      showAlert('The image was not added', err instanceof Error ? err.message : String(err));
+      showAlert('画像を追加できませんでした', err instanceof Error ? err.message : String(err));
     }
   };
 
   const handleSave = async () => {
     if (!repo || !noteType) return;
     if (!draft.fields.some((f) => f.trim())) {
-      showAlert('This note is empty', 'Fill in at least one field before saving.');
+      showAlert('ノートが空です', '1つ以上の項目を入力してください。');
       return;
     }
 
@@ -175,7 +176,7 @@ export default function NoteEditorModal() {
       allowLeaving();
       leave();
     } catch (err) {
-      showAlert('The note was not saved', err instanceof Error ? err.message : String(err));
+      showAlert('ノートを保存できませんでした', err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -185,35 +186,35 @@ export default function NoteEditorModal() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={styles.safe} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.header}>
-          <IconButton icon={X} label="Close editor" onPress={leave} />
+          <IconButton icon={X} label="編集を閉じる" onPress={leave} />
           <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>
-            {editingNoteId ? 'Edit note' : 'New note'}
+            {editingNoteId ? 'ノートを編集' : '新しいノート'}
           </Text>
-          <Button label={saving ? 'Saving' : 'Save'} disabled={saving} onPress={() => void handleSave()} />
+          <Button label={saving ? '保存中' : '保存'} disabled={saving} onPress={() => void handleSave()} />
         </View>
 
         <View style={[styles.toolbar, { borderColor: theme.borderStrong }]}>
-          <IconButton icon={Bold} label="Bold" onPress={() => wrapSelection('<b>', '</b>')} />
-          <IconButton icon={Italic} label="Italic" onPress={() => wrapSelection('<i>', '</i>')} />
-          <IconButton icon={Code} label="Code" onPress={() => wrapSelection('<code>', '</code>')} />
-          <IconButton icon={Sigma} label="Math" onPress={() => wrapSelection('\\(', '\\)')} />
-          <IconButton icon={ImageIcon} label="Add image" onPress={() => void attachImage()} />
+          <IconButton icon={Bold} label="太字" onPress={() => wrapSelection('<b>', '</b>')} />
+          <IconButton icon={Italic} label="斜体" onPress={() => wrapSelection('<i>', '</i>')} />
+          <IconButton icon={Code} label="コード" onPress={() => wrapSelection('<code>', '</code>')} />
+          <IconButton icon={Sigma} label="数式" onPress={() => wrapSelection('\\(', '\\)')} />
+          <IconButton icon={ImageIcon} label="画像を追加" onPress={() => void attachImage()} />
           {noteType?.type === 1 && (
-            <IconButton icon={Brackets} label="Hide selection as a cloze" color={theme.accent} onPress={insertCloze} />
+            <IconButton icon={Brackets} label="選択部分を穴埋めにする" color={theme.accent} onPress={insertCloze} />
           )}
         </View>
 
         <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           <Group>
-            <Row first label="Deck" onPress={() => setPicker('deck')}>
+            <Row first label="デッキ" onPress={() => setPicker('deck')}>
               <Text numberOfLines={1} style={[styles.pickerValue, { color: theme.textSecondary }]}>
-                {decks.find((d) => d.id === draft.deckId)?.name}
+                {displayName(decks.find((d) => d.id === draft.deckId)?.name ?? '')}
               </Text>
               <ChevronDown size={16} color={theme.textMuted} />
             </Row>
-            <Row label="Note type" onPress={editingNoteId ? undefined : () => setPicker('noteType')}>
+            <Row label="ノートタイプ" onPress={editingNoteId ? undefined : () => setPicker('noteType')}>
               <Text numberOfLines={1} style={[styles.pickerValue, { color: theme.textSecondary }]}>
-                {noteType?.name}
+                {displayName(noteType?.name ?? '')}
               </Text>
               {!editingNoteId && <ChevronDown size={16} color={theme.textMuted} />}
             </Row>
@@ -221,13 +222,13 @@ export default function NoteEditorModal() {
 
           {noteType?.flds.map((fld, idx) => (
             <View key={fld.name} style={styles.field}>
-              <Text style={[styles.label, { color: theme.textSecondary }]}>{fld.name}</Text>
+              <Text style={[styles.label, { color: theme.textSecondary }]}>{displayName(fld.name)}</Text>
               <TextField
                 ref={(node) => {
                   inputs.current[idx] = node;
                 }}
                 multiline
-                accessibilityLabel={fld.name}
+                accessibilityLabel={displayName(fld.name)}
                 value={draft.fields[idx] ?? ''}
                 onFocus={() => setActiveField(idx)}
                 onChangeText={(text) => setField(idx, text)}
@@ -235,7 +236,7 @@ export default function NoteEditorModal() {
                   selection.current = { field: idx, ...e.nativeEvent.selection };
                 }}
                 placeholder={
-                  noteType.type === 1 && idx === 0 ? 'Select a word, then tap the brackets to hide it' : undefined
+                  noteType.type === 1 && idx === 0 ? '単語を選んで、上のかっこのボタンを押すと隠せます' : undefined
                 }
                 style={styles.fieldInput}
               />
@@ -243,14 +244,14 @@ export default function NoteEditorModal() {
           ))}
 
           <View style={styles.field}>
-            <Text style={[styles.label, { color: theme.textSecondary }]}>Tags</Text>
+            <Text style={[styles.label, { color: theme.textSecondary }]}>タグ</Text>
             <TextField
-              accessibilityLabel="Tags"
+              accessibilityLabel="タグ"
               value={draft.tags}
               onChangeText={(tags) => setDraft((prev) => ({ ...prev, tags }))}
               autoCapitalize="none"
               autoCorrect={false}
-              placeholder="Separate tags with spaces"
+              placeholder="スペースで区切って入力"
             />
           </View>
         </ScrollView>
@@ -258,16 +259,16 @@ export default function NoteEditorModal() {
 
       <OptionSheet
         visible={picker === 'deck'}
-        title="Deck"
-        options={decks.map((d) => ({ id: d.id, label: d.name }))}
+        title="デッキ"
+        options={decks.map((d) => ({ id: d.id, label: displayName(d.name) }))}
         selected={draft.deckId}
         onSelect={(deckId) => setDraft((prev) => ({ ...prev, deckId }))}
         onClose={() => setPicker(null)}
       />
       <OptionSheet
         visible={picker === 'noteType'}
-        title="Note type"
-        options={noteTypes.map((nt) => ({ id: nt.id, label: nt.name }))}
+        title="ノートタイプ"
+        options={noteTypes.map((nt) => ({ id: nt.id, label: displayName(nt.name) }))}
         selected={draft.noteTypeId}
         onSelect={(noteTypeId) => {
           const next = noteTypes.find((nt) => nt.id === noteTypeId);
@@ -284,7 +285,7 @@ export default function NoteEditorModal() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 8, paddingRight: 16, minHeight: 64 },
-  title: { flex: 1, fontFamily: FONTS.serif, fontSize: 30, letterSpacing: -0.4 },
+  title: { flex: 1, fontFamily: FONTS.serifJapanese, fontSize: 24 },
   toolbar: {
     flexDirection: 'row',
     paddingHorizontal: 8,

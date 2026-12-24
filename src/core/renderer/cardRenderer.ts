@@ -219,8 +219,8 @@ export function renderCard(input: RenderCardInput): RenderedCardResult {
 
   if (!tmpl) {
     return {
-      html: wrapHtmlDocument('<p>Empty card template</p>', noteType.css, input),
-      bodyHtml: '<p>Empty card template</p>',
+      html: wrapHtmlDocument('<p>カードのテンプレートが空です</p>', noteType.css, input),
+      bodyHtml: '<p>カードのテンプレートが空です</p>',
       soundFiles: [],
       autoplayFiles: [],
       hasTypeInput: false,
@@ -262,14 +262,14 @@ export function renderCard(input: RenderCardInput): RenderedCardResult {
         } else if (filter === 'hint') {
           if (stripHtml(value).length > 0) {
             const hintId = `hint_${hintCount++}`;
-            value = `<div class="kardo-hint-wrap"><button class="kardo-hint-btn" onclick="this.style.display='none';document.getElementById('${hintId}').style.display='block'">Show ${escapeHtml(fieldName)}</button><div id="${hintId}" class="kardo-hint-body" style="display:none">${value}</div></div>`;
+            value = `<div class="kardo-hint-wrap"><button class="kardo-hint-btn" onclick="this.style.display='none';document.getElementById('${hintId}').style.display='block'">${escapeHtml(fieldName)}を表示</button><div id="${hintId}" class="kardo-hint-body" style="display:none">${value}</div></div>`;
           }
         } else if (filter === 'type') {
           hasTypeInput = true;
           const expected = filters.includes('cloze') ? clozeAnswers(fields[fieldName] ?? '', card.ord) : value;
           expectedTypeAnswer = stripHtml(expected).trim();
           if (passSide === 'front') {
-            value = `<div class="kardo-type-box"><input id="typeans" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Type your answer..." value="${escapeHtml(input.typedAnswer ?? '')}" oninput="window.__kardoPost({type:'typeInput',value:this.value})" onkeydown="if(event.key==='Enter'){window.__kardoPost({type:'submitAnswer'})}" /></div>`;
+            value = `<div class="kardo-type-box"><input id="typeans" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="答えを入力" value="${escapeHtml(input.typedAnswer ?? '')}" oninput="window.__kardoPost({type:'typeInput',value:this.value})" onkeydown="if(event.key==='Enter'){window.__kardoPost({type:'submitAnswer'})}" /></div>`;
           } else {
             value = computeTypeDiffHtml(input.typedAnswer ?? '', expected);
           }
@@ -342,7 +342,7 @@ function wrapHtmlDocument(bodyHtml: string, cardCss: string, input: RenderCardIn
   const mathCss = bodyHtml.includes('class="katex') ? KATEX_CSS : '';
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="ja">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0" />

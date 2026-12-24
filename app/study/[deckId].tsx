@@ -25,6 +25,7 @@ import { renderCard } from '@/core/renderer/cardRenderer';
 import { UndoStack } from '@/core/scheduler/scheduler';
 import { resolvePlatformMediaUri } from '@/core/storage/mediaAndBackups';
 import type { CardFlag, CardWithNote, GestureAction, Rating, SchedulePreview, StudyCounts } from '@/core/types';
+import { displayName } from '@/core/displayName';
 import { useCollection } from '@/state/CollectionContext';
 import { FLAG_COLORS, FONTS } from '@/theme/tokens';
 
@@ -212,8 +213,8 @@ export default function StudyScreen() {
       if (result.isLeech) {
         const suspended = repo.getDeckConfigForDeck(currentItem.card.odid || currentItem.card.did).lapse.leechAction === 0;
         showAlert(
-          'This card keeps slipping',
-          `It was tagged "leech"${suspended ? ' and suspended' : ''}. Rewriting it or splitting it up usually helps.`
+          'なかなか覚えられないカードです',
+          `「leech」タグを付け${suspended ? 'て保留にし' : ''}ました。書き直すか、小さく分けると覚えやすくなります。`
         );
       }
     });
@@ -321,26 +322,26 @@ export default function StudyScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
       <View style={styles.topBar}>
-        <IconButton icon={ChevronLeft} label="Back to decks" onPress={leave} />
+        <IconButton icon={ChevronLeft} label="デッキ一覧に戻る" onPress={leave} />
         <View style={styles.topCenter}>
           <View style={styles.titleRow}>
             <Text style={[styles.deckTitle, { color: theme.text }]} numberOfLines={1}>
-              {deck?.name.split('::').pop() ?? 'Study'}
+              {displayName(deck?.name.split('::').pop() ?? '学習')}
             </Text>
             {currentItem && currentItem.card.flags > 0 && (
-              <Flag accessibilityLabel={`${flag.name} flag`} size={14} color={flag.color} fill={flag.color} />
+              <Flag accessibilityLabel={`${flag.name}の旗`} size={14} color={flag.color} fill={flag.color} />
             )}
             {isMarked && (
-              <Star accessibilityLabel="Marked" size={14} color={theme.learnAmber} fill={theme.learnAmber} />
+              <Star accessibilityLabel="マーク済み" size={14} color={theme.learnAmber} fill={theme.learnAmber} />
             )}
           </View>
           {currentItem && (preferences.showRemainingCounts || preferences.showAnswerTimer) && (
             <View style={styles.counts}>
               {preferences.showRemainingCounts && (
                 <>
-                  <Text style={[styles.countText, { color: theme.newBlue }]}>{counts.newCount} new</Text>
-                  <Text style={[styles.countText, { color: theme.learnAmber }]}>{counts.learnCount} learning</Text>
-                  <Text style={[styles.countText, { color: theme.reviewGreen }]}>{counts.reviewCount} due</Text>
+                  <Text style={[styles.countText, { color: theme.newBlue }]}>新規 {counts.newCount}</Text>
+                  <Text style={[styles.countText, { color: theme.learnAmber }]}>習得中 {counts.learnCount}</Text>
+                  <Text style={[styles.countText, { color: theme.reviewGreen }]}>復習 {counts.reviewCount}</Text>
                 </>
               )}
               {preferences.showAnswerTimer && (
@@ -349,16 +350,16 @@ export default function StudyScreen() {
             </View>
           )}
         </View>
-        {undoCount > 0 && <IconButton icon={Undo2} label="Undo last answer" onPress={() => void handleUndo()} />}
+        {undoCount > 0 && <IconButton icon={Undo2} label="直前の回答を取り消す" onPress={() => void handleUndo()} />}
         {currentItem && (
           <>
             <IconButton
               icon={PenTool}
-              label="Whiteboard"
+              label="手書き"
               selected={whiteboardOpen}
               onPress={() => setWhiteboardOpen((v) => !v)}
             />
-            <IconButton icon={MoreVertical} label="Card actions" onPress={() => setMenuOpen(true)} />
+            <IconButton icon={MoreVertical} label="カードの操作" onPress={() => setMenuOpen(true)} />
           </>
         )}
       </View>
@@ -376,18 +377,18 @@ export default function StudyScreen() {
       {finished ? (
         <ScrollView contentContainerStyle={styles.complete}>
           <Text style={[styles.completeTitle, { color: theme.text }]}>
-            {sessionReviewed > 0 ? 'Well done' : 'Nothing due here'}
+            {sessionReviewed > 0 ? 'お疲れさまでした' : '学習はありません'}
           </Text>
           <Text style={[styles.completeText, { color: theme.textSecondary }]}>
             {sessionReviewed > 0
-              ? `You answered ${sessionReviewed} ${sessionReviewed === 1 ? 'card' : 'cards'}. This deck is finished for today.`
-              : 'There are no more cards to study in this deck today.'}
+              ? `${sessionReviewed}回答えました。このデッキの今日の学習は完了です。`
+              : 'このデッキに、今日学習するカードはもうありません。'}
           </Text>
           <View style={styles.completeActions}>
-            <Button label="Back to decks" onPress={leave} />
+            <Button label="デッキ一覧に戻る" onPress={leave} />
             <Button
               kind="secondary"
-              label="Unbury cards"
+              label="延期したカードを戻す"
               onPress={() => void changeCard(async () => repo?.unburyDeck(numericDeckId))}
             />
           </View>
@@ -411,7 +412,7 @@ export default function StudyScreen() {
                 grow
                 kind="secondary"
                 icon={Volume2}
-                label="Replay audio"
+                label="もう一度再生"
                 onPress={() => void play(rendered.soundFiles)}
               />
               <Button
@@ -442,7 +443,7 @@ export default function StudyScreen() {
               onPress={handleReveal}
               style={({ pressed }) => [styles.reveal, { backgroundColor: theme.text, opacity: pressed ? 0.85 : 1 }]}
             >
-              <Text style={[styles.revealText, { color: theme.bg }]}>Show answer</Text>
+              <Text style={[styles.revealText, { color: theme.bg }]}>解答を表示</Text>
             </Pressable>
           ) : (
             <GradeButtons
@@ -454,13 +455,13 @@ export default function StudyScreen() {
         </View>
       )}
 
-      <Sheet visible={menuOpen} title="Card actions" onClose={() => setMenuOpen(false)}>
+      <Sheet visible={menuOpen} title="カードの操作" onClose={() => setMenuOpen(false)}>
         <View style={styles.flags}>
           {([0, 1, 2, 3, 4, 5, 6, 7] as CardFlag[]).map((f) => (
             <Pressable
               key={f}
               accessibilityRole="button"
-              accessibilityLabel={f === 0 ? 'No flag' : `${FLAG_COLORS[f].name} flag`}
+              accessibilityLabel={f === 0 ? '旗なし' : `${FLAG_COLORS[f].name}の旗`}
               accessibilityState={{ selected: currentItem?.card.flags === f }}
               onPress={() => void setFlag(f)}
               style={[
@@ -478,23 +479,23 @@ export default function StudyScreen() {
         </View>
         <SheetAction
           icon={Edit3}
-          label="Edit note"
+          label="ノートを編集"
           onPress={() => {
             setMenuOpen(false);
             router.push(`/editor?noteId=${currentItem?.note.id}`);
           }}
         />
-        <SheetAction icon={Star} label={isMarked ? 'Unmark note' : 'Mark note'} onPress={() => void toggleMark()} />
+        <SheetAction icon={Star} label={isMarked ? 'マークを外す' : 'マークを付ける'} onPress={() => void toggleMark()} />
         <SheetAction
           icon={Info}
-          label="Card info"
+          label="カードの情報"
           onPress={() => {
             setMenuOpen(false);
             setInfoOpen(true);
           }}
         />
-        <SheetAction icon={EyeOff} label="Bury until tomorrow" onPress={() => void handleBuryCard()} />
-        <SheetAction danger icon={PauseCircle} label="Suspend card" onPress={() => void handleSuspendCard()} />
+        <SheetAction icon={EyeOff} label="明日まで延期" onPress={() => void handleBuryCard()} />
+        <SheetAction danger icon={PauseCircle} label="カードを保留" onPress={() => void handleSuspendCard()} />
       </Sheet>
 
       <CardInfoModal visible={infoOpen} item={currentItem} onClose={() => setInfoOpen(false)} />
@@ -521,7 +522,7 @@ const styles = StyleSheet.create({
   gradeLabel: { fontFamily: FONTS.sansBold, fontSize: 15 },
   gradeInterval: { fontFamily: FONTS.sansSemi, fontSize: 13, fontVariant: ['tabular-nums'] },
   complete: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 32, paddingVertical: 24 },
-  completeTitle: { fontFamily: FONTS.serif, fontSize: 44, lineHeight: 50, letterSpacing: -0.6 },
+  completeTitle: { fontFamily: FONTS.serifJapanese, fontSize: 32, lineHeight: 44 },
   completeText: { fontFamily: FONTS.sans, fontSize: 16, lineHeight: 24, marginTop: 10, maxWidth: 420 },
   completeActions: { gap: 10, marginTop: 28 },
   flags: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 8 },

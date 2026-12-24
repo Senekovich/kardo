@@ -18,7 +18,7 @@ export function HeatmapGrid({ days, theme }: HeatmapGridProps) {
   const height = rows * (cell + gap) - gap;
 
   const visibleDays = days.slice(-weeks * rows);
-  const dateLabel = (key: string) => new Date(key + 'T12:00:00').toLocaleDateString(undefined, {
+  const dateLabel = (key: string) => new Date(key + 'T12:00:00').toLocaleDateString('ja', {
     month: 'short', day: 'numeric',
   });
   const maxReviews = Math.max(10, ...days.map((d) => d.reviews));
@@ -44,7 +44,7 @@ export function HeatmapGrid({ days, theme }: HeatmapGridProps) {
         {visibleDays.length > 0 && <Text style={[styles.legendText, { color: theme.textMuted }]}>
           {dateLabel(visibleDays[0].dateKey)}
         </Text>}
-        <Text style={[styles.legendText, { color: theme.textMuted }]}>Today</Text>
+        <Text style={[styles.legendText, { color: theme.textMuted }]}>今日</Text>
       </View>
       <Svg style={{ width: '100%', aspectRatio: width / height }} viewBox={`0 0 ${width} ${height}`}>
         {visibleDays.map((day, idx) => {
@@ -64,16 +64,16 @@ export function HeatmapGrid({ days, theme }: HeatmapGridProps) {
         })}
       </Svg>
       <View style={styles.legend}>
-        <Text style={[styles.legendText, { color: theme.textMuted }]}>{visibleDays.filter(day => day.reviews > 0).length} active days</Text>
+        <Text style={[styles.legendText, { color: theme.textMuted }]}>{visibleDays.filter(day => day.reviews > 0).length}日学習</Text>
         <View style={styles.legendScale}>
-          <Text style={[styles.legendText, { color: theme.textMuted }]}>Less</Text>
+          <Text style={[styles.legendText, { color: theme.textMuted }]}>少</Text>
           {[0, 0.2, 0.4, 0.6, 1].map((r, i) => (
             <View
               key={i}
               style={[styles.legendDot, { backgroundColor: getColor(Math.round(r * maxReviews)) }]}
             />
           ))}
-          <Text style={[styles.legendText, { color: theme.textMuted }]}>More</Text>
+          <Text style={[styles.legendText, { color: theme.textMuted }]}>多</Text>
         </View>
       </View>
     </View>
@@ -94,13 +94,13 @@ export function ForecastChart({ forecast, theme }: ForecastChartProps) {
     <View style={styles.wrap}>
       <View style={styles.axis}>
         <Text style={[styles.legendText, { color: theme.textMuted }]}>
-          {total} due, up to {Math.max(0, ...forecast.map((f) => f.count))} a day
+          合計{total}枚、最大で1日{Math.max(0, ...forecast.map((f) => f.count))}枚
         </Text>
         <View style={styles.legendScale}>
           <View style={[styles.legendDot, { backgroundColor: theme.easyViolet }]} />
-          <Text style={[styles.legendText, { color: theme.textSecondary }]}>Young</Text>
+          <Text style={[styles.legendText, { color: theme.textSecondary }]}>定着前</Text>
           <View style={[styles.legendDot, { backgroundColor: theme.reviewGreen, marginLeft: 6 }]} />
-          <Text style={[styles.legendText, { color: theme.textSecondary }]}>Mature</Text>
+          <Text style={[styles.legendText, { color: theme.textSecondary }]}>定着済み</Text>
         </View>
       </View>
       <View style={[styles.bars, { height: chartHeight, borderBottomColor: theme.borderStrong }]}>
@@ -112,9 +112,9 @@ export function ForecastChart({ forecast, theme }: ForecastChartProps) {
         ))}
       </View>
       <View style={styles.legend}>
-        <Text style={[styles.legendText, { color: theme.textMuted }]}>Today</Text>
-        <Text style={[styles.legendText, { color: theme.textMuted }]}>In 15 days</Text>
-        <Text style={[styles.legendText, { color: theme.textMuted }]}>In {forecast[forecast.length - 1].dayOffset} days</Text>
+        <Text style={[styles.legendText, { color: theme.textMuted }]}>今日</Text>
+        <Text style={[styles.legendText, { color: theme.textMuted }]}>15日後</Text>
+        <Text style={[styles.legendText, { color: theme.textMuted }]}>{forecast[forecast.length - 1].dayOffset}日後</Text>
       </View>
     </View>
   );

@@ -18,13 +18,27 @@ interface LinkedDeck {
   version: string;
   guids: string[];
   localDeckId?: number; // set on the device that shared it
+  kept?: string[]; // notes that were on this device before the download, so they are never deleted with the deck
+  removed?: boolean; // deleted on this device by its user, so it is not downloaded again by itself
 }
 
 export type LinkedDecks = Record<string, LinkedDeck>;
+
+/** A downloaded deck that was deleted from the server and may still be on this device. */
+export interface EndedDeck {
+  id: string;
+  name: string;
+  notes: number[];
+}
+
 type OnProgress = (done: number, total: number) => void;
 
 export async function getLinkedDecks(repo: AnkiRepository): Promise<LinkedDecks> {
   return JSON.parse((await repo.getKv('shared_decks')) ?? '{}') as LinkedDecks;
+}
+
+async function getLocalGuids(repo: AnkiRepository): Promise<Set<string>> {
+  return new Set((await repo.db.getAll<{ guid: string }>('SELECT guid FROM notes')).map((n) => n.guid));
 }
 
 async function linkDeck(repo: AnkiRepository, id: string, link: LinkedDeck | undefined): Promise<void> {
@@ -44,9 +58,21 @@ export async function downloadDeck(
     await importMediaZip(await server.getPart(deck, part), mediaCallbacks);
     onProgress(part, deck.parts);
   }
-  const { noteGuids } = await importApkgBuffer(repo, await server.getPart(deck, 0));
-  const localDeckId = (await getLinkedDecks(repo))[deck.id]?.localDeckId;
-  await linkDeck(repo, deck.id, { version: deck.version, guids: noteGuids, localDeckId });
+  const collection = await server.getPart(deck, 0);
+  const links = await getLinkedDecks(repo);
+  const own = await getLocalGuids(repo);
+  for (const link of Object.values(links)) {
+    if (link.localDeckId) continue;
+    const kept = new Set(link.kept);
+    for (const guid of link.guids) if (!kept.has(guid)) own.delete(guid);
+  }
+  const { noteGuids } = await importApkgBuffer(repo, collection);
+  await linkDeck(repo, deck.id, {
+    version: deck.version,
+    guids: noteGuids,
+    localDeckId: links[deck.id]?.localDeckId,
+    kept: noteGuids.filter((guid) => own.has(guid)),
+  });
   await syncProgress(server, repo, deck.id, noteGuids);
 }
 
@@ -110,15 +136,79 @@ export async function shareDeck(
   await linkDeck(repo, deck, { version, guids: notes.map((n) => n.guid), localDeckId });
 }
 
-/** Syncs study records of shared decks only. */
-export async function syncLinkedDecks(server: KardoServer, repo: AnkiRepository): Promise<void> {
-  for (const [id, { guids }] of Object.entries(await getLinkedDecks(repo))) {
-    try {
-      await syncProgress(server, repo, id, guids);
-    } catch (err) {
-      if (!(err instanceof ServerError && err.status === 404)) throw err;
-      // No longer shared. The deck stays on this device as an ordinary one.
-      await linkDeck(repo, id, undefined);
+async function findEndedDeck(repo: AnkiRepository, id: string, links: LinkedDecks): Promise<EndedDeck> {
+  const spared = new Set(links[id].kept);
+  for (const [other, link] of Object.entries(links)) {
+    if (other !== id) for (const guid of link.guids) spared.add(guid);
+  }
+  const deletable = new Set(links[id].guids.filter((guid) => !spared.has(guid)));
+  const rows = await repo.db.getAll<{ id: number; guid: string; did: number }>(
+    'SELECT notes.id, guid, CASE WHEN odid > 0 THEN odid ELSE did END AS did FROM notes JOIN cards ON nid = notes.id'
+  );
+  const cards = rows.filter((row) => deletable.has(row.guid));
+  const names = cards.map((row) => repo.getDeck(row.did)!.name).sort((a, b) => a.length - b.length);
+  return { id, name: names[0] ?? '', notes: [...new Set(cards.map((row) => row.id))] };
+}
+
+/** Syncs study records, and tells which decks to download and which were deleted from the server. */
+export async function syncLinkedDecks(
+  server: KardoServer,
+  repo: AnkiRepository
+): Promise<{ pending: SharedDeck[]; ended: EndedDeck[] }> {
+  const { decks } = await server.listDecks();
+  const localGuids = await getLocalGuids(repo);
+  const ended: EndedDeck[] = [];
+
+  for (const [id, link] of Object.entries(await getLinkedDecks(repo))) {
+    if (!decks.some((deck) => deck.id === id)) {
+      const deck = await findEndedDeck(repo, id, await getLinkedDecks(repo));
+      // The device that shared the deck holds the original, which stays without asking.
+      if (link.localDeckId || deck.notes.length === 0) await linkDeck(repo, id, undefined);
+      else ended.push(deck);
+    } else if (!link.guids.some((guid) => localGuids.has(guid))) {
+      if (!link.removed) await linkDeck(repo, id, { ...link, removed: true });
+    } else {
+      await syncProgress(server, repo, id, link.guids);
     }
   }
+
+  const links = await getLinkedDecks(repo);
+  return { pending: decks.filter((deck) => links[deck.id]?.version !== deck.version && !links[deck.id]?.removed), ended };
+}
+
+/** Leaves the decks on this device as ordinary ones. */
+export async function keepEndedDecks(repo: AnkiRepository, ended: EndedDeck[]): Promise<void> {
+  for (const { id } of ended) await linkDeck(repo, id, undefined);
+}
+
+/** Deletes only what was downloaded. Cards the user added to such a deck stay, and so does the deck then. */
+export async function deleteEndedDecks(
+  repo: AnkiRepository,
+  ended: EndedDeck[],
+  deleteMedia: (filenames: string[]) => Promise<void>
+): Promise<void> {
+  const noteIds = new Set(ended.flatMap((deck) => deck.notes));
+  const notes = await repo.db.getAll<{ id: number; flds: string }>('SELECT id, flds FROM notes');
+  const media = new Set(notes.filter((n) => noteIds.has(n.id)).flatMap((n) => listReferencedMedia(n.flds)));
+  for (const n of notes) {
+    if (!noteIds.has(n.id)) for (const filename of listReferencedMedia(n.flds)) media.delete(filename);
+  }
+  const homes = await repo.db.getAll<{ nid: number; did: number }>(
+    'SELECT nid, CASE WHEN odid > 0 THEN odid ELSE did END AS did FROM cards'
+  );
+  const homeNames = homes.filter((card) => noteIds.has(card.nid)).map((card) => repo.getDeck(card.did)!.name);
+
+  await repo.deleteNotes([...noteIds]);
+  for (const deck of repo.getDecks()) {
+    const wasHome = homeNames.some((name) => name === deck.name || name.startsWith(`${deck.name}::`));
+    if (!wasHome || deck.id === 1 || !repo.getDeck(deck.id)) continue;
+    const ids = repo.getDeckAndSubdeckIds(deck.id);
+    const left = await repo.db.getFirst(
+      `SELECT id FROM cards WHERE did IN (${ids.map(() => '?').join(',')}) OR odid IN (${ids.map(() => '?').join(',')})`,
+      [...ids, ...ids]
+    );
+    if (!left) await repo.deleteDeck(deck.id);
+  }
+  await deleteMedia([...media]);
+  await keepEndedDecks(repo, ended);
 }

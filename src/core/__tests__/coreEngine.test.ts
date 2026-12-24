@@ -35,8 +35,8 @@ describe('FSRS-6 & Anki v3 SM-2 Scheduler', () => {
     const today = repo.getTodayDayIndex(nowMs);
     const preview = previewRatings(card, config, nowMs, today);
 
-    expect(preview[1].intervalText).toBe('1m');
-    expect(preview[3].intervalText).toBe('10m');
+    expect(preview[1].intervalText).toBe('1分');
+    expect(preview[3].intervalText).toBe('10分');
     expect(preview[4].nextCard.type).toBe(2);
     expect(preview[4].nextCard.ivl).toBeGreaterThanOrEqual(1);
 
@@ -100,11 +100,11 @@ describe('FSRS-6 & Anki v3 SM-2 Scheduler', () => {
   });
 
   it('formats negative second intervals and positive day/month/year intervals cleanly', () => {
-    expect(formatInterval(-45)).toBe('<45s');
-    expect(formatInterval(-600)).toBe('10m');
-    expect(formatInterval(1)).toBe('1d');
-    expect(formatInterval(45)).toBe('1.5mo');
-    expect(formatInterval(730)).toBe('2y');
+    expect(formatInterval(-45)).toBe('45秒');
+    expect(formatInterval(-600)).toBe('10分');
+    expect(formatInterval(1)).toBe('1日');
+    expect(formatInterval(45)).toBe('1.5か月');
+    expect(formatInterval(730)).toBe('2年');
   });
 });
 

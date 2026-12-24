@@ -70,25 +70,25 @@ async function authenticate(request: Request, env: Env): Promise<User> {
     (await env.DB.prepare('SELECT id, name, admin FROM users WHERE key_hash = ?')
       .bind(await hashKey(key))
       .first<User>());
-  if (!user) throw new HttpError(401, 'This personal key is not valid.');
+  if (!user) throw new HttpError(401, 'この個人キーは正しくありません。');
   return user;
 }
 
 async function readBody(request: Request): Promise<Record<string, unknown>> {
   const body = await request.json().catch(() => null);
-  if (typeof body !== 'object' || body === null) throw new HttpError(400, 'The request is not valid JSON.');
+  if (typeof body !== 'object' || body === null) throw new HttpError(400, 'リクエストの形式が正しくありません。');
   return body as Record<string, unknown>;
 }
 
 function readText(value: unknown, label: string, maxLength: number): string {
   const text = typeof value === 'string' ? value.trim() : '';
-  if (!text || text.length > maxLength) throw new HttpError(400, `${label} must have 1 to ${maxLength} characters.`);
+  if (!text || text.length > maxLength) throw new HttpError(400, `${label}は1〜${maxLength}文字で入力してください。`);
   return text;
 }
 
 function readCount(value: unknown, label: string, max: number): number {
   if (!Number.isInteger(value) || (value as number) < 1 || (value as number) > max) {
-    throw new HttpError(400, `${label} must be between 1 and ${max}.`);
+    throw new HttpError(400, `${label}は1〜${max}の範囲にしてください。`);
   }
   return value as number;
 }
@@ -124,16 +124,16 @@ async function discardUploads(env: Env, condition: 'owner = ?' | 'created < ?', 
 
 async function getDeck(env: Env, id: string): Promise<Deck> {
   const deck = await env.DB.prepare('SELECT * FROM decks WHERE id = ?').bind(id).first<Deck>();
-  if (!deck) throw new HttpError(404, 'This deck is no longer shared.');
+  if (!deck) throw new HttpError(404, 'このデッキの共有は終了しました。');
   return deck;
 }
 
 async function join(request: Request, env: Env): Promise<Response> {
   const body = await readBody(request);
-  const name = readText(body.name, 'The name', 40);
-  const code = await hashKey(readText(body.code, 'The invite code', 100));
+  const name = readText(body.name, '名前', 40);
+  const code = await hashKey(readText(body.code, '招待コード', 100));
   const admin = code === (await hashKey(env.ADMIN_CODE));
-  if (!admin && code !== (await hashKey(env.INVITE_CODE))) throw new HttpError(403, 'This invite code is not valid.');
+  if (!admin && code !== (await hashKey(env.INVITE_CODE))) throw new HttpError(403, 'この招待コードは正しくありません。');
 
   const key = createKey();
   await env.DB.prepare('INSERT INTO users (id, name, key_hash, admin, created) VALUES (?, ?, ?, ?, ?)')
@@ -166,18 +166,18 @@ async function listDecks(env: Env, user: User): Promise<Response> {
 
 async function startUpload(request: Request, env: Env, user: User): Promise<Response> {
   const body = await readBody(request);
-  const name = readText(body.name, 'The deck name', 200);
-  const cards = readCount(body.cards, 'The number of cards', 100_000);
-  const parts = readCount(body.parts, 'The number of parts', 1000);
-  const bytes = readCount(body.bytes, 'The size', MAX_SHARED_BYTES);
+  const name = readText(body.name, 'デッキ名', 200);
+  const cards = readCount(body.cards, 'カードの枚数', 100_000);
+  const parts = readCount(body.parts, '分割数', 1000);
+  const bytes = readCount(body.bytes, 'サイズ', MAX_SHARED_BYTES);
   const deck = typeof body.deck === 'string' ? body.deck : crypto.randomUUID();
   if (body.deck && (await getDeck(env, deck)).owner !== user.id) {
-    throw new HttpError(403, 'Only the person who shared this deck can update it.');
+    throw new HttpError(403, 'このデッキを更新できるのは共有した人だけです。');
   }
   // The app uploads one deck at a time, so an earlier upload that is still open has failed.
   await discardUploads(env, 'owner = ?', user.id);
   if ((await getSharedBytes(env)) + bytes > MAX_SHARED_BYTES) {
-    throw new HttpError(507, 'The server is full. Delete a shared deck first.');
+    throw new HttpError(507, 'サーバーの容量がいっぱいです。先に共有デッキを削除してください。');
   }
 
   const version = crypto.randomUUID();
@@ -193,15 +193,15 @@ async function getUpload(env: Env, user: User, version: string): Promise<Upload>
   const upload = await env.DB.prepare('SELECT * FROM uploads WHERE version = ? AND owner = ?')
     .bind(version, user.id)
     .first<Upload>();
-  if (!upload) throw new HttpError(404, 'This upload has expired. Share the deck again.');
+  if (!upload) throw new HttpError(404, 'アップロードの期限が切れました。もう一度共有してください。');
   return upload;
 }
 
 async function putPart(request: Request, env: Env, user: User, version: string, part: number): Promise<Response> {
   const upload = await getUpload(env, user, version);
   const size = Number(request.headers.get('Content-Length'));
-  if (part >= upload.parts || !request.body || !(size > 0)) throw new HttpError(400, 'This part is not valid.');
-  if (size > Math.min(MAX_PART_BYTES, upload.bytes)) throw new HttpError(413, 'This part is too large.');
+  if (part >= upload.parts || !request.body || !(size > 0)) throw new HttpError(400, '送信データが正しくありません。');
+  if (size > Math.min(MAX_PART_BYTES, upload.bytes)) throw new HttpError(413, '送信データが大きすぎます。');
   await env.FILES.put(partKey(upload.deck, version, part), request.body);
   return json({});
 }
@@ -211,7 +211,7 @@ async function publish(env: Env, user: User, version: string): Promise<Response>
   const { objects } = await env.FILES.list({ prefix: `decks/${upload.deck}/${version}/` });
   const size = objects.reduce((sum, object) => sum + object.size, 0);
   if (objects.length !== upload.parts || size > upload.bytes) {
-    throw new HttpError(409, 'The upload is incomplete. Share the deck again.');
+    throw new HttpError(409, 'アップロードが完了していません。もう一度共有してください。');
   }
 
   const previous = await env.DB.prepare('SELECT version FROM decks WHERE id = ?')
@@ -231,7 +231,7 @@ async function publish(env: Env, user: User, version: string): Promise<Response>
 
 async function getPart(env: Env, id: string, version: string, part: number): Promise<Response> {
   const object = await env.FILES.get(partKey(id, version, part));
-  if (!object) throw new HttpError(404, 'This deck has changed or is no longer shared. Refresh the list.');
+  if (!object) throw new HttpError(404, 'このデッキは更新されたか、共有が終了しました。一覧を更新してください。');
   return new Response(object.body, {
     headers: { ...CORS, 'Content-Type': 'application/octet-stream', 'Content-Length': String(object.size) },
   });
@@ -240,7 +240,7 @@ async function getPart(env: Env, id: string, version: string, part: number): Pro
 async function deleteDeck(env: Env, user: User, id: string): Promise<Response> {
   const deck = await getDeck(env, id);
   if (deck.owner !== user.id && !user.admin) {
-    throw new HttpError(403, 'Only the person who shared this deck or an admin can delete it.');
+    throw new HttpError(403, 'このデッキを削除できるのは、共有した人と管理者だけです。');
   }
   await deletePrefix(env, `decks/${id}/`);
   await env.DB.batch([
@@ -265,13 +265,13 @@ async function getProgress(env: Env, user: User, id: string): Promise<Response> 
 async function putProgress(request: Request, env: Env, user: User, id: string): Promise<Response> {
   await getDeck(env, id);
   const size = Number(request.headers.get('Content-Length'));
-  if (!request.body || !(size > 0) || size > MAX_PROGRESS_BYTES) throw new HttpError(413, 'The record is too large.');
+  if (!request.body || !(size > 0) || size > MAX_PROGRESS_BYTES) throw new HttpError(413, '学習記録が大きすぎます。');
   const version = request.headers.get('X-Version');
   // Without a version the client believes nothing is stored yet, and "*" fails if something is.
   const saved = await env.FILES.put(progressKey(user.id, id), request.body, {
     onlyIf: version ? { etagMatches: version } : new Headers({ 'If-None-Match': '*' }),
   });
-  if (!saved) throw new HttpError(412, 'Another device saved first.');
+  if (!saved) throw new HttpError(412, '別の端末が先に保存しました。');
   return json({});
 }
 
@@ -299,7 +299,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     const match = method === request.method && pattern.exec(pathname);
     if (match) return handler({ request, env, user }, ...match.slice(1));
   }
-  throw new HttpError(404, 'Not found.');
+  throw new HttpError(404, '見つかりません。');
 }
 
 export default {
@@ -310,7 +310,7 @@ export default {
     } catch (err) {
       if (err instanceof HttpError) return json({ error: err.message }, err.status);
       console.error(err);
-      return json({ error: 'The server had a problem. Try again later.' }, 500);
+      return json({ error: 'サーバーで問題が起きました。しばらくしてからもう一度お試しください。' }, 500);
     }
   },
 

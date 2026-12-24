@@ -128,21 +128,37 @@ export async function idbSaveCollectionBytes(bytes: Uint8Array): Promise<void> {
   });
 }
 
-export async function idbSaveMediaFile(filename: string, bytes: Uint8Array): Promise<string> {
-  const url = registerBlobUrl(filename, bytes);
+/** Returns false when the browser could not store the file. */
+export async function idbSaveMediaFile(filename: string, bytes: Uint8Array): Promise<boolean> {
+  registerBlobUrl(filename, bytes);
   const db = await openIdb();
-  if (!db) return url;
-  await new Promise<void>((resolve) => {
+  if (!db) return false;
+  return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_MEDIA, 'readwrite');
       tx.objectStore(STORE_MEDIA).put(bytes, filename);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
+      tx.oncomplete = () => resolve(true);
+      tx.onabort = () => resolve(false);
     } catch {
-      resolve();
+      resolve(false);
     }
   });
-  return url;
+}
+
+export async function idbDeleteMediaFiles(filenames: string[]): Promise<void> {
+  for (const filename of filenames) {
+    const url = mediaBlobUrlCache.get(filename);
+    if (url) URL.revokeObjectURL(url);
+    mediaBlobUrlCache.delete(filename);
+  }
+  const db = await openIdb();
+  if (!db) return;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_MEDIA, 'readwrite');
+    for (const filename of filenames) tx.objectStore(STORE_MEDIA).delete(filename);
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
 }
 
 export async function idbReadMediaFile(filename: string): Promise<Uint8Array | null> {

@@ -4,11 +4,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ForecastChart, HeatmapGrid } from '@/components/HeatmapGrid';
 import { Chip, Group, Row, ScreenHeader, SectionTitle } from '@/components/ui';
 import type { StudyStats } from '@/core/types';
+import { displayName } from '@/core/displayName';
 import { useCollection } from '@/state/CollectionContext';
 import { FONTS } from '@/theme/tokens';
 
-const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
-const percent = (n: number | null) => (n === null ? 'No data' : `${n}%`);
+const days = (n: number) => `${n}日`;
+const percent = (n: number | null) => (n === null ? 'データなし' : `${n}%`);
 
 export default function StatsScreen() {
   const { repo, theme, revision } = useCollection();
@@ -24,31 +25,31 @@ export default function StatsScreen() {
   const renderStats = (s: StudyStats) => {
     const minutes = Math.round(s.timeTodayMs / 60000);
     const summary = [
-      { label: 'Reviewed today', hint: `${minutes} min of study`, value: String(s.reviewedToday) },
+      { label: '今日の回答', hint: `学習時間 ${minutes}分`, value: String(s.reviewedToday) },
       {
-        label: 'Streak',
-        hint: `Longest ${days(s.longestStreakDays)}, ${s.dailyAverageReviews} reviews a day on average`,
+        label: '連続日数',
+        hint: `最長${days(s.longestStreakDays)}、1日平均${s.dailyAverageReviews}回`,
         value: days(s.currentStreakDays),
       },
-      { label: 'Retention', hint: `Mature cards: ${percent(s.matureRetentionPct)}`, value: percent(s.trueRetentionPct) },
+      { label: '正答率', hint: `定着済みのカード: ${percent(s.matureRetentionPct)}`, value: percent(s.trueRetentionPct) },
       {
-        label: 'Average stability',
-        hint: s.avgDifficulty ? `Difficulty ${s.avgDifficulty.toFixed(1)} of 10` : 'Appears after your first reviews',
-        value: s.avgStabilityDays ? days(s.avgStabilityDays) : 'No data',
+        label: '平均の記憶安定度',
+        hint: s.avgDifficulty ? `難易度 ${s.avgDifficulty.toFixed(1)} / 10` : '回答すると表示されます',
+        value: s.avgStabilityDays ? days(s.avgStabilityDays) : 'データなし',
       },
     ];
     const maturity = [
-      { label: 'New', count: s.newCards, color: theme.newBlue },
-      { label: 'Learning', count: s.learningCards, color: theme.learnAmber },
-      { label: 'Young, under 21 days', count: s.youngCards, color: theme.easyViolet },
-      { label: 'Mature, 21 days or more', count: s.matureCards, color: theme.reviewGreen },
-      { label: 'Suspended', count: s.suspendedCards, color: theme.textMuted },
+      { label: '新規', count: s.newCards, color: theme.newBlue },
+      { label: '習得中', count: s.learningCards, color: theme.learnAmber },
+      { label: '定着前（21日未満）', count: s.youngCards, color: theme.easyViolet },
+      { label: '定着済み（21日以上）', count: s.matureCards, color: theme.reviewGreen },
+      { label: '保留', count: s.suspendedCards, color: theme.textMuted },
     ];
     const answers = [
-      { label: 'Again', count: s.buttonCounts[1], color: theme.againRed },
-      { label: 'Hard', count: s.buttonCounts[2], color: theme.hardAmber },
-      { label: 'Good', count: s.buttonCounts[3], color: theme.goodGreen },
-      { label: 'Easy', count: s.buttonCounts[4], color: theme.easyViolet },
+      { label: 'もう一度', count: s.buttonCounts[1], color: theme.againRed },
+      { label: '難しい', count: s.buttonCounts[2], color: theme.hardAmber },
+      { label: '正解', count: s.buttonCounts[3], color: theme.goodGreen },
+      { label: '簡単', count: s.buttonCounts[4], color: theme.easyViolet },
     ];
     const answerTotal = answers.reduce((n, a) => n + a.count, 0);
 
@@ -62,14 +63,14 @@ export default function StatsScreen() {
           ))}
         </Group>
 
-        <SectionTitle>Review activity</SectionTitle>
+        <SectionTitle>学習の記録</SectionTitle>
         <Group>
           <View style={styles.panel}>
             <HeatmapGrid days={s.heatmap} theme={theme} />
           </View>
         </Group>
 
-        <SectionTitle>Due in the next 30 days</SectionTitle>
+        <SectionTitle>今後30日の復習予定</SectionTitle>
         <Group>
           <View style={styles.panel}>
             <ForecastChart forecast={s.forecast} theme={theme} />
@@ -77,7 +78,7 @@ export default function StatsScreen() {
         </Group>
 
         <SectionTitle>
-          {s.totalCards} {s.totalCards === 1 ? 'card' : 'cards'}
+          カード {s.totalCards}枚
         </SectionTitle>
         <Group>
           <View style={styles.panel}>
@@ -99,7 +100,7 @@ export default function StatsScreen() {
           </View>
         </Group>
 
-        <SectionTitle>Answers</SectionTitle>
+        <SectionTitle>回答の内訳</SectionTitle>
         <Group>
           <View style={styles.panel}>
             {answers.map((a) => {
@@ -123,18 +124,18 @@ export default function StatsScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
-      <ScreenHeader title="Statistics" />
+      <ScreenHeader title="統計" />
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.chips}
         style={styles.chipsScroll}
       >
-        <Chip label="All decks" selected={selectedDeckId === undefined} onPress={() => setSelectedDeckId(undefined)} />
+        <Chip label="すべて" selected={selectedDeckId === undefined} onPress={() => setSelectedDeckId(undefined)} />
         {decks.map((d) => (
           <Chip
             key={d.id}
-            label={d.name.replaceAll('::', ' / ')}
+            label={displayName(d.name)}
             selected={selectedDeckId === d.id}
             onPress={() => setSelectedDeckId(d.id)}
           />
@@ -160,7 +161,7 @@ const styles = StyleSheet.create({
   swatch: { width: 10, height: 10, borderRadius: 3 },
   legendLabel: { flex: 1, fontFamily: FONTS.sansMedium, fontSize: 14 },
   number: { fontFamily: FONTS.sansSemi, fontSize: 14, textAlign: 'right', fontVariant: ['tabular-nums'] },
-  answerLabel: { width: 48, fontFamily: FONTS.sansMedium, fontSize: 14 },
+  answerLabel: { width: 64, fontFamily: FONTS.sansMedium, fontSize: 14 },
   answerCount: { minWidth: 32 },
   answerShare: { width: 40 },
   track: { flex: 1, height: 8, borderRadius: 4, overflow: 'hidden' },

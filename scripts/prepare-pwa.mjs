@@ -13,7 +13,7 @@ if (!fs.existsSync(indexPath)) {
   process.exit(1);
 }
 
-let html = fs.readFileSync(indexPath, 'utf8');
+let html = fs.readFileSync(indexPath, 'utf8').replace('<html lang="en">', '<html lang="ja">');
 
 if (!rawBase) {
   html = html

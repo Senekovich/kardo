@@ -1,7 +1,7 @@
 {
-  "name": "Kardo — Spaced Repetition",
+  "name": "Kardo 単語帳",
   "short_name": "Kardo",
-  "description": "Offline-first AnkiDroid-grade flashcards with FSRS-6, SM-2, .apkg/.anki21b import & export, Cloze, Furigana, KaTeX, and Whiteboard.",
+  "description": "Ankiのデッキが使える、オフライン対応の単語帳。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

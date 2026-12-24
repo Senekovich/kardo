@@ -10,10 +10,10 @@ import { useCollection } from '@/state/CollectionContext';
 import { FONTS } from '@/theme/tokens';
 
 const TAB_ITEMS = [
-  { name: 'index', href: '/(tabs)' as const, label: 'Decks', Icon: Layers },
-  { name: 'browse', href: '/(tabs)/browse' as const, label: 'Browse', Icon: Search },
-  { name: 'stats', href: '/(tabs)/stats' as const, label: 'Stats', Icon: BarChart3 },
-  { name: 'settings', href: '/(tabs)/settings' as const, label: 'Settings', Icon: SlidersHorizontal },
+  { name: 'index', href: '/(tabs)' as const, label: 'デッキ', Icon: Layers },
+  { name: 'browse', href: '/(tabs)/browse' as const, label: 'カード', Icon: Search },
+  { name: 'stats', href: '/(tabs)/stats' as const, label: '統計', Icon: BarChart3 },
+  { name: 'settings', href: '/(tabs)/settings' as const, label: '設定', Icon: SlidersHorizontal },
 ];
 
 interface KardoTabBarProps {
@@ -73,10 +73,10 @@ export default function TabsLayout() {
       }}
       screenOptions={{ headerShown: false }}
     >
-      <Tabs.Screen name="index" options={{ title: 'Decks' }} />
-      <Tabs.Screen name="browse" options={{ title: 'Browse' }} />
-      <Tabs.Screen name="stats" options={{ title: 'Stats' }} />
-      <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
+      <Tabs.Screen name="index" options={{ title: 'デッキ' }} />
+      <Tabs.Screen name="browse" options={{ title: 'カード' }} />
+      <Tabs.Screen name="stats" options={{ title: '統計' }} />
+      <Tabs.Screen name="settings" options={{ title: '設定' }} />
     </Tabs>
   );
 }

@@ -126,7 +126,7 @@ export function WhiteboardOverlay({ visible, theme, onClose }: WhiteboardOverlay
             <Pressable
               key={c}
               accessibilityRole="button"
-              accessibilityLabel={`Pen ${['blue', 'red', 'green', 'amber', 'ink'][idx]}`}
+              accessibilityLabel={`${['青', '赤', '緑', '黄', '黒'][idx]}のペン`}
               accessibilityState={{ selected: colorIdx === idx }}
               onPress={() => setColorIdx(idx)}
               style={[styles.swatchButton, { borderColor: colorIdx === idx ? c : 'transparent' }]}
@@ -142,11 +142,11 @@ export function WhiteboardOverlay({ visible, theme, onClose }: WhiteboardOverlay
             onPress={() => setStrokeWidth((w) => (w === 3.5 ? 6.5 : 3.5))}
             style={[styles.toolBtn, { backgroundColor: theme.surfaceMuted }]}
           >
-            <Text style={[styles.widthText, { color: theme.text }]}>{strokeWidth === 3.5 ? 'Fine' : 'Bold'}</Text>
+            <Text style={[styles.widthText, { color: theme.text }]}>{strokeWidth === 3.5 ? '細' : '太'}</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Undo stroke"
+            accessibilityLabel="1画戻す"
             onPress={() => setStrokes((prev) => prev.slice(0, -1))}
             style={[styles.toolBtn, { backgroundColor: theme.surfaceMuted }]}
           >
@@ -154,7 +154,7 @@ export function WhiteboardOverlay({ visible, theme, onClose }: WhiteboardOverlay
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Clear drawing"
+            accessibilityLabel="すべて消す"
             onPress={() => setStrokes([])}
             style={[styles.toolBtn, { backgroundColor: theme.surfaceMuted }]}
           >
@@ -162,7 +162,7 @@ export function WhiteboardOverlay({ visible, theme, onClose }: WhiteboardOverlay
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Close whiteboard"
+            accessibilityLabel="手書きを閉じる"
             onPress={onClose}
             style={[styles.toolBtn, { backgroundColor: theme.againRedSoft }]}
           >

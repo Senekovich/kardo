@@ -9,7 +9,14 @@ import { AnkiRepository } from '../../src/core/database/repository';
 import { DEFAULT_BASIC_MODEL_ID } from '../../src/core/database/schema';
 import { KardoServer, ServerError, type SharedDeck } from '../../src/core/server/api';
 import { collectProgress } from '../../src/core/server/progress';
-import { downloadDeck, getLinkedDecks, shareDeck, syncLinkedDecks } from '../../src/core/server/sharedDecks';
+import {
+  deleteEndedDecks,
+  downloadDeck,
+  getLinkedDecks,
+  keepEndedDecks,
+  shareDeck,
+  syncLinkedDecks,
+} from '../../src/core/server/sharedDecks';
 
 const URL = 'http://127.0.0.1:8799';
 const WRANGLER = path.resolve('node_modules/wrangler/bin/wrangler.js');
@@ -150,12 +157,78 @@ describe('shared decks', () => {
     expect(await status(student.getPart(shared, 0))).toBe(404);
     expect(await student.getProgress(shared.id)).toBeNull();
 
-    // The deck stays on the phone and simply stops syncing. Its owner can share it afresh.
-    await answer(phone, 'q', 3);
-    await syncLinkedDecks(student, phone.repo);
+    // The phone asks, and asks again until there is an answer. The original stays without a question.
+    for (let i = 0; i < 2; i++) {
+      expect((await syncLinkedDecks(student, phone.repo)).ended).toMatchObject([{ id: shared.id, name: 'Trial' }]);
+    }
+    await keepEndedDecks(phone.repo, (await syncLinkedDecks(student, phone.repo)).ended);
     expect(await getLinkedDecks(phone.repo)).toEqual({});
+    expect(await phone.repo.getAllCardsWithNotes()).toHaveLength(1);
+    expect((await syncLinkedDecks(teacher, pc.repo)).ended).toEqual([]);
+    expect(await getLinkedDecks(pc.repo)).toEqual({});
     await shareDeck(teacher, pc.repo, deck.id, pc.read, () => {});
     expect((await student.listDecks()).decks.some((d) => d.name === 'Trial')).toBe(true);
+  });
+
+  it('offers new and updated decks, but not one that was deleted on the device', async () => {
+    const teacher = await join('invite', 'Teacher');
+    const student = await join('invite', 'Student');
+    const pc = await createDevice();
+    const phone = await createDevice();
+    const pendingNames = async (server: KardoServer, device: Device) =>
+      (await syncLinkedDecks(server, device.repo)).pending.map((d) => d.name).filter((name) => name === 'Auto');
+
+    const { deck } = await addCard(pc, 'Auto', 'auto 1');
+    await shareDeck(teacher, pc.repo, deck.id, pc.read, () => {});
+    expect(await pendingNames(teacher, pc)).toEqual([]);
+    expect(await pendingNames(student, phone)).toEqual(['Auto']);
+    await download(student, phone, 'Auto');
+    expect(await pendingNames(student, phone)).toEqual([]);
+
+    await addCard(pc, 'Auto', 'auto 2');
+    await shareDeck(teacher, pc.repo, deck.id, pc.read, () => {});
+    expect(await pendingNames(student, phone)).toEqual(['Auto']);
+
+    await phone.repo.deleteDeck(phone.repo.getDeckByName('Auto')!.id);
+    expect(await pendingNames(student, phone)).toEqual([]);
+    await download(student, phone, 'Auto');
+    expect(await phone.repo.getAllCardsWithNotes()).toHaveLength(2);
+    expect(Object.values(await getLinkedDecks(phone.repo))[0].removed).toBeUndefined();
+  });
+
+  it('deletes only what was downloaded when a deck has ended', async () => {
+    const teacher = await join('invite', 'Teacher');
+    const student = await join('invite', 'Student');
+    const pc = await createDevice();
+    const phone = await createDevice();
+    for (const name of ['a.png', 'b.png', 'c.png']) pc.media.set(name, new Uint8Array(10));
+    const { deck } = await addCard(pc, 'Exam::One', 'one', '<img src="a.png"> <img src="b.png">');
+    const { deck: early } = await addCard(pc, 'Early', 'early', '<img src="c.png">');
+    const { deck: live } = await addCard(pc, 'Live', 'live');
+
+    // This note was on the phone before it was shared, and these cards are the user's own.
+    const { importApkgBuffer, exportApkgBuffer } = await import('../../src/core/apkg/codec');
+    await importApkgBuffer(phone.repo, await exportApkgBuffer(pc.repo, { deckId: early.id, includeScheduling: false }));
+    await addCard(phone, 'Mine', 'mine', '<img src="b.png">');
+    await addCard(phone, 'Early', 'added by me');
+
+    for (const id of [deck.id, early.id, live.id]) await shareDeck(teacher, pc.repo, id, pc.read, () => {});
+    const shared = [await download(student, phone, 'Exam / One'), await download(student, phone, 'Early')];
+    await download(student, phone, 'Live');
+    for (const { id } of shared) await teacher.deleteDeck(id);
+
+    const { ended } = await syncLinkedDecks(student, phone.repo);
+    expect(ended.map((d) => d.name)).toEqual(['Exam::One']);
+    await deleteEndedDecks(phone.repo, ended, async (names) => names.forEach((name) => phone.media.delete(name)));
+    expect((await phone.repo.getAllCardsWithNotes()).map((c) => c.note.sfld).sort()).toEqual([
+      'added by me',
+      'early',
+      'live',
+      'mine',
+    ]);
+    expect(phone.repo.getDecks().map((d) => d.name).sort()).toEqual(['Default', 'Early', 'Live', 'Mine']);
+    expect([...phone.media.keys()].sort()).toEqual(['b.png', 'c.png']);
+    expect(Object.keys(await getLinkedDecks(phone.repo))).toHaveLength(1);
   });
 
   it('refuses uploads that are incomplete or exceed the free space', async () => {
