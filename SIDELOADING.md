@@ -62,7 +62,6 @@ While developing on Windows, you can test Kardo live on your iPhone in 10 second
 
 ---
 
-## 4. Importing Decks & Syncing
+## 4. Importing Decks
 
 - **`.apkg` / `.colpkg`:** Tap any Anki deck sent in Discord, Telegram, Safari, or Files -> **Share -> Kardo** (or tap `.apkg` inside the Decks tab).
-- **AnkiWeb Sync:** Go to **Settings -> AnkiWeb & Self-Hosted Sync**, sign in with your AnkiWeb account (or enter your own `python -m anki.syncserver` URL), and tap **Sync**. Kardo automatically saves a local `.colpkg` backup before every full sync.

@@ -10,7 +10,6 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
-  RefreshCw,
   Share2,
   Sliders,
   Sparkles,
@@ -25,7 +24,7 @@ import { DeckOptionsModal } from '@/components/DeckOptionsModal';
 import { Button, Group, IconButton, ScreenHeader, Sheet, SheetAction, TextField } from '@/components/ui';
 import type { AnkiDeck, DeckTreeNode } from '@/core/types';
 import { useCollection } from '@/state/CollectionContext';
-import { useCollectionActions } from '@/state/useCollectionActions';
+import { useImportPackage } from '@/state/useImportPackage';
 import { FONTS } from '@/theme/tokens';
 
 interface DeckNameSheetProps {
@@ -75,9 +74,8 @@ function DeckNameSheet({ title, initialName, submitLabel, onSubmit, onClose }: D
 
 export default function DecksScreen() {
   const router = useRouter();
-  const { repo, theme, preferences, deckTree, stats, refresh, exportDeckApkg, isSyncing, syncProgress } =
-    useCollection();
-  const { importPackage, sync } = useCollectionActions();
+  const { repo, theme, preferences, deckTree, stats, refresh, exportDeckApkg } = useCollection();
+  const importPackage = useImportPackage();
 
   const [refreshing, setRefreshing] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -248,20 +246,8 @@ export default function DecksScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
       <ScreenHeader title="Kardo">
-        <View style={styles.headerActions}>
-          <IconButton icon={Download} label="Import a deck file" onPress={() => void importPackage()} />
-          <IconButton icon={RefreshCw} label="Sync" selected={isSyncing} onPress={() => void sync()} />
-        </View>
+        <IconButton icon={Download} label="Import a deck file" onPress={() => void importPackage()} />
       </ScreenHeader>
-
-      {syncProgress && (
-        <View accessibilityLiveRegion="polite" style={styles.syncStatus}>
-          <Text style={[styles.syncText, { color: theme.accent }]}>{syncProgress.message}</Text>
-          <View style={[styles.syncTrack, { backgroundColor: theme.accentSoft }]}>
-            <View style={{ width: `${syncProgress.percent}%`, height: '100%', backgroundColor: theme.accent }} />
-          </View>
-        </View>
-      )}
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -426,10 +412,6 @@ export default function DecksScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  headerActions: { flexDirection: 'row' },
-  syncStatus: { paddingHorizontal: 20, paddingBottom: 8, gap: 8 },
-  syncText: { fontFamily: FONTS.sansMedium, fontSize: 13 },
-  syncTrack: { height: 3, borderRadius: 2, overflow: 'hidden' },
   // The bottom space keeps the last deck clear of the Add card button.
   scrollContent: { paddingHorizontal: 16, paddingBottom: 92 },
   today: { paddingHorizontal: 4, paddingTop: 10, paddingBottom: 14 },

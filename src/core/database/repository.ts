@@ -235,55 +235,6 @@ export class AnkiRepository {
     return this.meta.conf.nextPos++;
   }
 
-  async applySyncedObjects(changes: {
-    models?: NoteType[];
-    decks?: AnkiDeck[];
-    dconf?: DeckConfig[];
-    conf?: Partial<CollectionMeta['conf']>;
-    crt?: number;
-  }): Promise<void> {
-    const merge = <T extends { id: number; mod: number; usn: number }>(target: Record<string, T>, incoming: T[] = []) => {
-      for (const item of incoming) {
-        const local = target[String(item.id)];
-        if (!local || local.usn !== -1 || local.mod < item.mod) target[String(item.id)] = item;
-      }
-    };
-    merge(this.models, changes.models);
-    merge(this.decks, changes.decks);
-    merge(this.dconf, changes.dconf);
-    if (changes.conf) Object.assign(this.meta.conf, changes.conf);
-    if (changes.crt) this.meta.crt = changes.crt;
-    await this.saveMeta(false);
-    await this.reloadMeta();
-  }
-
-  async applySyncedGraves(graves: { cards?: number[]; notes?: number[]; decks?: number[] }): Promise<void> {
-    await this.db.withTransaction(async () => {
-      for (const cid of graves.cards ?? []) await this.db.run('DELETE FROM cards WHERE id = ?', [cid]);
-      for (const nid of graves.notes ?? []) await this.db.run('DELETE FROM notes WHERE id = ?', [nid]);
-      for (const did of graves.decks ?? []) delete this.decks[String(did)];
-    });
-    await this.saveMeta(false);
-  }
-
-  async markSynced(rowUsn: number, colUsn: number, mod: number): Promise<void> {
-    await this.db.withTransaction(async () => {
-      for (const table of ['notes', 'cards', 'revlog']) {
-        await this.db.run(`UPDATE ${table} SET usn = ? WHERE usn = -1`, [rowUsn]);
-      }
-      await this.db.run('DELETE FROM graves');
-    });
-    for (const group of [this.models, this.decks, this.dconf]) {
-      for (const item of Object.values(group)) {
-        if (item.usn === -1) item.usn = rowUsn;
-      }
-    }
-    this.meta.usn = colUsn;
-    this.meta.mod = mod;
-    this.meta.ls = mod;
-    await this.saveMeta(false);
-  }
-
   getMeta(): CollectionMeta {
     return this.meta;
   }
@@ -300,12 +251,13 @@ export class AnkiRepository {
     );
     if (!row?.value) return { ...DEFAULT_PREFERENCES };
     try {
-      const parsed = JSON.parse(row.value) as Partial<AppPreferences>;
+      const parsed = JSON.parse(row.value) as Partial<AppPreferences> & { sync?: unknown };
+      // Versions before 1.0.2 kept the sync account name here.
+      delete parsed.sync;
       return {
         ...DEFAULT_PREFERENCES,
         ...parsed,
         gestures: { ...DEFAULT_PREFERENCES.gestures, ...(parsed.gestures ?? {}) },
-        sync: { ...DEFAULT_PREFERENCES.sync, ...(parsed.sync ?? {}) },
       };
     } catch {
       return { ...DEFAULT_PREFERENCES };

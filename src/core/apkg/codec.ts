@@ -718,25 +718,11 @@ export async function exportApkgBuffer(
   }
 }
 
-const SYNCED_TABLES = {
+const COLLECTION_TABLES = {
   notes: 'id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data',
   cards: 'id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data',
   revlog: 'id, cid, usn, ease, ivl, lastIvl, factor, time, type',
 };
-
-/** A copy of the collection as a sync server expects it: nothing pending, no Kardo-only table. */
-export async function serializeForFullUpload(repo: AnkiRepository): Promise<Uint8Array> {
-  const copyDb = await openTempMemoryDriver(await repo.db.serialize());
-  try {
-    const copy = new AnkiRepository(copyDb);
-    await copy.init();
-    await copy.markSynced(0, 0, repo.getMeta().mod);
-    await copyDb.exec('DROP TABLE kardo_meta');
-    return await copyDb.serialize();
-  } finally {
-    await copyDb.close();
-  }
-}
 
 export async function restoreBackupBuffer(
   repo: AnkiRepository,
@@ -745,24 +731,21 @@ export async function restoreBackupBuffer(
 ): Promise<void> {
   const archive = unzipSync(colpkgBytes);
   await replaceCollection(repo, archive['collection.anki21']);
-  // The server's history no longer lines up with this collection, so the next sync must be a full one.
-  repo.getMeta().scm = Date.now();
-  await repo.saveMeta();
   for (const [key, filename] of Object.entries(parseMediaMap(archive))) {
     await mediaCallbacks.saveMediaFile(filename, archive[key]);
   }
 }
 
-/** Replaces notes, cards, decks and history with a downloaded collection, keeping every id. */
-export async function replaceCollection(repo: AnkiRepository, sqliteBytes: Uint8Array): Promise<void> {
+/** Replaces notes, cards, decks and history with those of another collection, keeping every id. */
+async function replaceCollection(repo: AnkiRepository, sqliteBytes: Uint8Array): Promise<void> {
   const srcDb = await openTempMemoryDriver(sqliteBytes);
   try {
     const col = await srcDb.getFirst<Record<string, unknown>>('SELECT * FROM col');
-    if (!col || !String(col.models)) throw new Error('The server sent a collection format Kardo cannot read.');
+    if (!col || !String(col.models)) throw new Error('This backup is in a format Kardo cannot read.');
 
     await repo.db.withTransaction(async () => {
       await repo.db.run('DELETE FROM graves');
-      for (const [table, columnList] of Object.entries(SYNCED_TABLES)) {
+      for (const [table, columnList] of Object.entries(COLLECTION_TABLES)) {
         const columns = columnList.split(', ');
         const rows = await srcDb.getAll<Record<string, string | number>>(`SELECT ${columnList} FROM ${table}`);
         await repo.db.run(`DELETE FROM ${table}`);

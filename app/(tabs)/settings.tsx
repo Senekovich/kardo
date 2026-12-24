@@ -1,26 +1,22 @@
 import Constants from 'expo-constants';
-import { ChevronRight, Download, RefreshCw, Upload } from 'lucide-react-native';
+import { ChevronRight } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { showAlert } from '@/components/AppAlert';
 import {
-  Button,
-  Chip,
   Group,
   OptionSheet,
   Row,
   ScreenHeader,
   SectionTitle,
   Stepper,
-  TextField,
   Toggle,
 } from '@/components/ui';
 import { listAutoBackups } from '@/core/storage/mediaAndBackups';
-import { DEFAULT_ANKIWEB_SYNC_URL } from '@/core/sync/ankiSyncClient';
 import type { AppPreferences, GestureAction, ThemeMode } from '@/core/types';
-import { useCollection, WEB_SYNC_BLOCKED } from '@/state/CollectionContext';
-import { useCollectionActions } from '@/state/useCollectionActions';
+import { useCollection } from '@/state/CollectionContext';
+import { useImportPackage } from '@/state/useImportPackage';
 import { DARK_PALETTE, FONTS, LIGHT_PALETTE, OLED_PALETTE } from '@/theme/tokens';
 
 const THEME_OPTIONS: { id: ThemeMode; label: string; left: typeof LIGHT_PALETTE; right: typeof LIGHT_PALETTE }[] = [
@@ -80,56 +76,15 @@ export default function SettingsScreen() {
     updatePreferences,
     exportDeckApkg,
     restoreBackup,
-    isSyncLoggedIn,
-    isSyncing,
-    syncProgress,
-    loginSync,
-    logoutSync,
   } = useCollection();
-  const { importPackage, sync } = useCollectionActions();
+  const importPackage = useImportPackage();
 
-  const [selfHosted, setSelfHosted] = useState(preferences.sync.serverUrl !== DEFAULT_ANKIWEB_SYNC_URL);
-  const [serverUrl, setServerUrl] = useState(selfHosted ? preferences.sync.serverUrl : '');
-  const [username, setUsername] = useState(preferences.sync.username);
-  const [password, setPassword] = useState('');
-  const [loggingIn, setLoggingIn] = useState(false);
   const [backups, setBackups] = useState<{ name: string }[]>([]);
   const [editingGesture, setEditingGesture] = useState<GestureKey | null>(null);
 
   useEffect(() => {
     void listAutoBackups().then(setBackups);
   }, [revision]);
-
-  const handleLogin = async () => {
-    setLoggingIn(true);
-    try {
-      await loginSync(selfHosted ? serverUrl.trim() : DEFAULT_ANKIWEB_SYNC_URL, username.trim(), password);
-      setPassword('');
-    } catch (err) {
-      const blocked = Platform.OS === 'web' && err instanceof TypeError;
-      showAlert('Sign-in failed', blocked ? WEB_SYNC_BLOCKED : err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoggingIn(false);
-    }
-  };
-
-  const confirmOneWay = (direction: 'upload' | 'download') =>
-    showAlert(
-      direction === 'upload' ? 'Replace the server collection?' : 'Replace the collection on this device?',
-      direction === 'upload'
-        ? 'Everything on the server is replaced by this device. A backup of this device is saved first.'
-        : 'Everything on this device is replaced by the server. A backup of this device is saved first.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Replace', style: 'destructive', onPress: () => void sync(direction) },
-      ]
-    );
-
-  const confirmSignOut = () =>
-    showAlert('Sign out of sync?', 'Your cards stay on this device.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: () => void logoutSync() },
-    ]);
 
   const confirmRestore = (name: string) =>
     showAlert(
@@ -141,8 +96,6 @@ export default function SettingsScreen() {
       ]
     );
 
-  const canSignIn = Boolean(username.trim() && password && (!selfHosted || serverUrl.trim())) && !loggingIn;
-  const lastSync = preferences.sync.lastSyncAt;
   const valueStyle = [styles.value, { color: theme.textSecondary }];
 
   return (
@@ -153,98 +106,6 @@ export default function SettingsScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        <SectionTitle>Sync</SectionTitle>
-        {isSyncLoggedIn ? (
-          <>
-            <Group>
-              <Row
-                first
-                label={preferences.sync.username}
-                hint={lastSync ? `Last synced ${new Date(lastSync).toLocaleString()}` : preferences.sync.serverUrl}
-              >
-                <Pressable accessibilityRole="button" hitSlop={12} onPress={confirmSignOut}>
-                  <Text style={[styles.value, { color: theme.againRed }]}>Sign out</Text>
-                </Pressable>
-              </Row>
-              <Row label="Sync audio and images">
-                <Toggle
-                  label="Sync audio and images"
-                  value={preferences.sync.syncMedia}
-                  onChange={(syncMedia) => void updatePreferences({ sync: { ...preferences.sync, syncMedia } })}
-                />
-              </Row>
-            </Group>
-            <View style={styles.syncActions}>
-              <Button
-                icon={RefreshCw}
-                disabled={isSyncing}
-                label={isSyncing ? (syncProgress?.message ?? 'Syncing') : 'Sync now'}
-                onPress={() => void sync()}
-              />
-              <View style={styles.pair}>
-                <Button
-                  grow
-                  kind="secondary"
-                  icon={Upload}
-                  disabled={isSyncing}
-                  label="Upload all"
-                  onPress={() => confirmOneWay('upload')}
-                />
-                <Button
-                  grow
-                  kind="secondary"
-                  icon={Download}
-                  disabled={isSyncing}
-                  label="Download all"
-                  onPress={() => confirmOneWay('download')}
-                />
-              </View>
-            </View>
-          </>
-        ) : (
-          <View style={styles.login}>
-            <View style={styles.pair}>
-              <Chip label="AnkiWeb" selected={!selfHosted} onPress={() => setSelfHosted(false)} />
-              <Chip label="My own server" selected={selfHosted} onPress={() => setSelfHosted(true)} />
-            </View>
-            {Platform.OS === 'web' && !selfHosted && (
-              <Text style={[styles.note, { color: theme.textSecondary }]}>
-                AnkiWeb does not accept connections from web apps, so signing in here is unlikely to work. Use the
-                installed iPhone app to sync, or move decks with .apkg files.
-              </Text>
-            )}
-            {selfHosted && (
-              <TextField
-                accessibilityLabel="Server address"
-                value={serverUrl}
-                onChangeText={setServerUrl}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                placeholder="Server address, https://"
-              />
-            )}
-            <TextField
-              accessibilityLabel="Email or username"
-              value={username}
-              onChangeText={setUsername}
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="username"
-              placeholder="Email or username"
-            />
-            <TextField
-              accessibilityLabel="Password"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              autoComplete="current-password"
-              placeholder="Password"
-            />
-            <Button label={loggingIn ? 'Signing in' : 'Sign in'} disabled={!canSignIn} onPress={() => void handleLogin()} />
-          </View>
-        )}
-
         <SectionTitle>Appearance</SectionTitle>
         <Group>
           <View style={styles.themes}>
@@ -370,10 +231,6 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   body: { paddingHorizontal: 16, paddingBottom: 40 },
   value: { flexShrink: 1, fontFamily: FONTS.sansMedium, fontSize: 15 },
-  syncActions: { gap: 10, marginTop: 12 },
-  pair: { flexDirection: 'row', gap: 10 },
-  login: { gap: 12 },
-  note: { fontFamily: FONTS.sans, fontSize: 14, lineHeight: 21, paddingHorizontal: 4 },
   themes: { flexDirection: 'row', gap: 10, padding: 14 },
   theme: { flex: 1, alignItems: 'center', gap: 7 },
   preview: {

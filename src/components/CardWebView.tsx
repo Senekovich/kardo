@@ -69,7 +69,7 @@ export function CardWebView({ html, baseUrl, backgroundColor, onMessage }: CardW
           ref: frameRef,
           srcDoc: frameHtml,
           title: 'Card',
-          // No allow-same-origin: scripts in imported decks must not reach the collection or the sync key.
+          // No allow-same-origin: scripts in imported decks must not reach the collection.
           sandbox: 'allow-scripts',
           style: {
             width: '100%',

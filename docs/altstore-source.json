@@ -1,6 +1,6 @@
 {
   "name": "Kardo Releases",
-  "subtitle": "Free AnkiDroid-grade spaced repetition for iPhone (FSRS-6, .apkg/.anki21b, AnkiWeb Sync)",
+  "subtitle": "Free AnkiDroid-grade spaced repetition for iPhone (FSRS-6, .apkg/.anki21b)",
   "description": "Official SideStore & AltStore source for Kardo. Add this URL once to get one-tap installs and automatic updates with zero Apple Developer fees.",
   "iconURL": "https://raw.githubusercontent.com/Senekovich/kardo/main/assets/icon.png",
   "tintColor": "#1D4ED8",
@@ -10,7 +10,7 @@
       "bundleIdentifier": "dev.kardo.app",
       "developerName": "Kardo Contributors",
       "subtitle": "AnkiDroid-grade flashcards & FSRS-6 for iPhone",
-      "localizedDescription": "Free, offline-first spaced repetition for iPhone built for full Anki compatibility:\n\n• FSRS-6 & Anki v3 SM-2 schedulers\n• Full .apkg & .colpkg import/export (including modern .anki21b zstd decks)\n• AnkiWeb & self-hosted Anki Sync Server v11 support\n• WKWebView card renderer (Cloze, Furigana, Type-in-answer diff, KaTeX math, audio)\n• Built-in Whiteboard scratchpad, custom swipe gestures, card browser, and FSRS analytics\n• Paper Light, Obsidian Dark, and True-Black OLED themes",
+      "localizedDescription": "Free, offline-first spaced repetition for iPhone built for full Anki compatibility:\n\n• FSRS-6 & Anki v3 SM-2 schedulers\n• Full .apkg & .colpkg import/export (including modern .anki21b zstd decks)\n• WKWebView card renderer (Cloze, Furigana, Type-in-answer diff, KaTeX math, audio)\n• Built-in Whiteboard scratchpad, custom swipe gestures, card browser, and FSRS analytics\n• Paper Light, Obsidian Dark, and True-Black OLED themes",
       "iconURL": "https://raw.githubusercontent.com/Senekovich/kardo/main/assets/icon.png",
       "tintColor": "#1D4ED8",
       "category": "education",

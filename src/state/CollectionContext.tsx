@@ -12,24 +12,11 @@ import {
   createPlatformMediaCallbacks,
   deleteSecureValue,
   getMediaDirectoryUri,
-  getSecureValue,
   readAutoBackup,
   saveAutoBackup,
-  saveSecureValue,
 } from '@/core/storage/mediaAndBackups';
-import {
-  AnkiSyncClient,
-  type SyncAuth,
-  type SyncProgressEvent,
-  type SyncResult,
-} from '@/core/sync/ankiSyncClient';
 import type { AppPreferences, DeckTreeNode, StudyStats } from '@/core/types';
 import { resolveTheme, type ThemePalette } from '@/theme/tokens';
-
-const SECURE_HOST_KEY = 'sync_host_key';
-const SECURE_ENDPOINT = 'sync_endpoint';
-export const WEB_SYNC_BLOCKED =
-  'The browser could not reach this server. AnkiWeb does not accept connections from web apps, so syncing with it needs the installed iPhone app. You can still move decks with .apkg and .colpkg files.';
 
 interface CollectionContextValue {
   ready: boolean;
@@ -48,12 +35,6 @@ interface CollectionContextValue {
   importApkgFromUri: (uri: string, preserveScheduling?: boolean) => Promise<ApkgImportResult | null>;
   exportDeckApkg: (deckId?: number, deckName?: string, includeScheduling?: boolean) => Promise<void>;
   restoreBackup: (name: string) => Promise<void>;
-  isSyncing: boolean;
-  syncProgress: SyncProgressEvent | null;
-  isSyncLoggedIn: boolean;
-  loginSync: (serverUrl: string, username: string, password: string) => Promise<void>;
-  logoutSync: () => Promise<void>;
-  triggerSync: (forceDirection?: 'upload' | 'download') => Promise<SyncResult | null>;
 }
 
 const CollectionContext = createContext<CollectionContextValue | null>(null);
@@ -69,9 +50,6 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
   const [stats, setStats] = useState<StudyStats | null>(null);
   const [revision, setRevision] = useState(0);
   const [mediaDirUri, setMediaDirUri] = useState('');
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncProgress, setSyncProgress] = useState<SyncProgressEvent | null>(null);
-  const [isSyncLoggedIn, setIsSyncLoggedIn] = useState(false);
 
   const repoRef = useRef<AnkiRepository | null>(null);
   const prefsRef = useRef<AppPreferences>(DEFAULT_PREFERENCES);
@@ -106,7 +84,8 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
         await instance.init();
         const prefs = await instance.getPreferences();
         const mediaUri = await getMediaDirectoryUri();
-        const savedKey = await getSecureValue(SECURE_HOST_KEY);
+        // Versions before 1.0.2 could sync, and left their sign-in key on the device.
+        await Promise.all(['sync_host_key', 'sync_endpoint'].map(deleteSecureValue));
 
         if (!mounted) return;
         repoRef.current = instance;
@@ -114,7 +93,6 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
         prefsRef.current = prefs;
         setPreferences(prefs);
         setMediaDirUri(mediaUri);
-        setIsSyncLoggedIn(Boolean(savedKey));
         await refreshRepoData(instance);
         setReady(true);
       } catch (err) {
@@ -138,7 +116,6 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
       ...prefsRef.current,
       ...patch,
       gestures: { ...prefsRef.current.gestures, ...(patch.gestures ?? {}) },
-      sync: { ...prefsRef.current.sync, ...(patch.sync ?? {}) },
     };
     prefsRef.current = merged;
     setPreferences(merged);
@@ -276,84 +253,6 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
     [refreshRepoData]
   );
 
-  const loginSync = useCallback(
-    async (serverUrl: string, username: string, password: string) => {
-      const client = new AnkiSyncClient();
-      const auth = await client.login(serverUrl, username, password);
-      await saveSecureValue(SECURE_HOST_KEY, auth.hostKey);
-      await saveSecureValue(SECURE_ENDPOINT, auth.endpoint || auth.serverUrl);
-      await updatePreferences({
-        sync: {
-          ...prefsRef.current.sync,
-          serverUrl: auth.serverUrl,
-          username: auth.username ?? username,
-        },
-      });
-      setIsSyncLoggedIn(true);
-    },
-    [updatePreferences]
-  );
-
-  const logoutSync = useCallback(async () => {
-    await deleteSecureValue(SECURE_HOST_KEY);
-    await deleteSecureValue(SECURE_ENDPOINT);
-    setIsSyncLoggedIn(false);
-    await updatePreferences({
-      sync: { ...prefsRef.current.sync, username: '', lastSyncAt: 0 },
-    });
-  }, [updatePreferences]);
-
-  const triggerSync = useCallback(
-    async (forceDirection?: 'upload' | 'download'): Promise<SyncResult | null> => {
-      if (!repoRef.current || isSyncing) return null;
-      const hostKey = await getSecureValue(SECURE_HOST_KEY);
-      if (!hostKey) {
-        showAlert('Sync Not Configured', 'Sign in to AnkiWeb or your self-hosted sync server in Settings first.');
-        return null;
-      }
-      const endpoint = (await getSecureValue(SECURE_ENDPOINT)) || prefsRef.current.sync.serverUrl;
-      const auth: SyncAuth = {
-        serverUrl: prefsRef.current.sync.serverUrl,
-        endpoint,
-        hostKey,
-        username: prefsRef.current.sync.username,
-      };
-
-      setIsSyncing(true);
-      setSyncProgress({ stage: 'connecting', message: 'Connecting...', percent: 5 });
-      try {
-        const client = new AnkiSyncClient();
-        const result = await client.sync(repoRef.current, auth, {
-          forceDirection,
-          syncMedia: prefsRef.current.sync.syncMedia,
-          mediaCallbacks: createPlatformMediaCallbacks(),
-          onBackupBeforeFullSync: async (bytes) => {
-            await saveAutoBackup(bytes, 'presync');
-          },
-          onProgress: (ev) => setSyncProgress(ev),
-        });
-
-        if (result.status === 'success') {
-          await updatePreferences({
-            sync: { ...prefsRef.current.sync, lastSyncAt: Date.now() },
-          });
-          await refreshRepoData(repoRef.current);
-        }
-        return result;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Unable to sync right now.';
-        // Browsers report a server without CORS headers, such as AnkiWeb, as a plain TypeError.
-        const blocked = Platform.OS === 'web' && err instanceof TypeError;
-        showAlert('Sync failed', blocked ? WEB_SYNC_BLOCKED : message);
-        return null;
-      } finally {
-        setIsSyncing(false);
-        setTimeout(() => setSyncProgress(null), 1200);
-      }
-    },
-    [isSyncing, refreshRepoData, updatePreferences]
-  );
-
   const value = useMemo<CollectionContextValue>(
     () => ({
       ready,
@@ -372,12 +271,6 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
       importApkgFromUri,
       exportDeckApkg,
       restoreBackup,
-      isSyncing,
-      syncProgress,
-      isSyncLoggedIn,
-      loginSync,
-      logoutSync,
-      triggerSync,
     }),
     [
       ready,
@@ -396,12 +289,6 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
       importApkgFromUri,
       exportDeckApkg,
       restoreBackup,
-      isSyncing,
-      syncProgress,
-      isSyncLoggedIn,
-      loginSync,
-      logoutSync,
-      triggerSync,
     ]
   );
 

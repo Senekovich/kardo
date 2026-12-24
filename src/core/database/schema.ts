@@ -318,11 +318,4 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
     swipeDown: 'undo',
     doubleTap: 'toggle_whiteboard',
   },
-  sync: {
-    serverUrl: 'https://sync.ankiweb.net/',
-    username: '',
-    autoSyncOnOpen: false,
-    syncMedia: true,
-    lastSyncAt: 0,
-  },
 };

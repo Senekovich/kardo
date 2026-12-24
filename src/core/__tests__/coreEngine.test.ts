@@ -1,4 +1,4 @@
-import { gzipSync, strToU8, unzipSync } from 'fflate';
+import { strToU8, unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { decodeAnki21bMediaProtobuf, exportApkgBuffer, importApkgBuffer, restoreBackupBuffer } from '../apkg/codec';
 import { MemorySqliteDriver } from '../database/driver';
@@ -7,7 +7,6 @@ import { DEFAULT_BASIC_MODEL_ID, DEFAULT_CLOZE_MODEL_ID, DEFAULT_TYPE_MODEL_ID }
 import { computeTypeDiffHtml, renderCard, renderCloze, renderFurigana } from '../renderer/cardRenderer';
 import { UndoStack, formatInterval, previewRatings } from '../scheduler/scheduler';
 import { filterCardsByAnkiQuery } from '../search/queryParser';
-import { AnkiSyncClient } from '../sync/ankiSyncClient';
 import { seedSampleDecks } from './sampleDecks';
 
 async function createTestRepo(): Promise<AnkiRepository> {
@@ -251,67 +250,6 @@ describe('.apkg / .colpkg Bidirectional Codec & .anki21b Protobuf Media', () => 
     const outer = new Uint8Array([0x0a, entry.length, ...entry]);
     const map = decodeAnki21bMediaProtobuf(outer);
     expect(map['0']).toBe('diagram.webp');
-  });
-});
-
-describe('Anki sync client', () => {
-  it('logs in, exchanges incremental chunks, and marks local entities clean', async () => {
-    const repo = await createTestRepo();
-    const deck = await repo.ensureDeck('SyncDeck');
-    await repo.addNote({
-      deckId: deck.id,
-      noteTypeId: DEFAULT_BASIC_MODEL_ID,
-      fields: ['Front sync', 'Back sync'],
-    });
-
-    // Set matching schema & initial usn=1 so incremental path runs
-    await repo.db.run('UPDATE col SET usn = 1, scm = 123456 WHERE id = 1');
-    await repo.reloadMeta();
-
-    const calledEndpoints: string[] = [];
-    const mockFetch: typeof fetch = async (input, init) => {
-      const url = String(input);
-      const endpoint = url.split('/').slice(-2).join('/');
-      calledEndpoints.push(endpoint);
-      expect(new Headers(init?.headers).get('Content-Type')).toContain('multipart/form-data');
-
-      const respond = (obj: unknown) =>
-        new Response(gzipSync(strToU8(JSON.stringify(obj))), {
-          status: 200,
-          headers: { 'Content-Type': 'application/octet-stream' },
-        });
-
-      if (endpoint === 'sync/hostKey') return respond({ key: 'secret_host_key', endpoint: 'https://sync2.example.com/' });
-      if (endpoint === 'sync/meta') return respond({ scm: 123456, ts: 1000, mod: 999999, usn: 2, musn: 0, cont: true });
-      if (endpoint === 'sync/start') return respond({ cards: [], notes: [], decks: [] });
-      if (endpoint === 'sync/finish') return respond(1_700_000_000_000);
-      if (endpoint === 'sync/applyChanges') return respond({ models: [], decks: [[], []] });
-      if (endpoint === 'sync/chunk') return respond({ done: true, notes: [], cards: [], revlog: [] });
-      if (endpoint === 'sync/applyChunk') return respond({});
-      if (endpoint === 'sync/sanityCheck2') return respond({ status: 'ok' });
-      return respond({});
-    };
-
-    const client = new AnkiSyncClient(mockFetch);
-    const auth = await client.login('https://sync.example.com/', 'alice', 'pw123');
-    expect(auth.hostKey).toBe('secret_host_key');
-    expect(auth.endpoint).toBe('https://sync2.example.com/');
-
-    const res = await client.sync(repo, auth, { syncMedia: false });
-    expect(res.status).toBe('success');
-    if (res.status === 'success') {
-      expect(res.mode).toBe('incremental');
-      expect(res.newUsn).toBe(3);
-    }
-
-    expect(calledEndpoints).toContain('sync/meta');
-    expect(calledEndpoints).toContain('sync/applyChunk');
-    expect(calledEndpoints).toContain('sync/sanityCheck2');
-    expect(calledEndpoints).toContain('sync/finish');
-
-    // Verify dirty notes/cards were stamped with newUsn=3
-    const dirtyNotes = await repo.db.getFirst<{ c: number }>('SELECT COUNT(*) as c FROM notes WHERE usn = -1');
-    expect(Number(dirtyNotes?.c)).toBe(0);
   });
 });
 

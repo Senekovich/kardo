@@ -286,13 +286,6 @@ export interface AppPreferences {
     swipeDown: GestureAction;
     doubleTap: GestureAction;
   };
-  sync: {
-    serverUrl: string; // default https://sync.ankiweb.net/
-    username: string;
-    autoSyncOnOpen: boolean;
-    syncMedia: boolean;
-    lastSyncAt: number;
-  };
 }
 
 export interface DailyReviewStat {
