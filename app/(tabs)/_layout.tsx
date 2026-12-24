@@ -1,5 +1,8 @@
 import { Tabs, useRouter } from 'expo-router';
-import { BarChart3, Layers, Search, SlidersHorizontal } from 'lucide-react-native';
+import BarChart3 from 'lucide-react-native/icons/chart-column';
+import Layers from 'lucide-react-native/icons/layers';
+import Search from 'lucide-react-native/icons/search';
+import SlidersHorizontal from 'lucide-react-native/icons/sliders-horizontal';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

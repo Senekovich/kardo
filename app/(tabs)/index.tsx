@@ -1,26 +1,25 @@
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import {
-  ChevronDown,
-  ChevronRight,
-  Download,
-  Flame,
-  FolderPlus,
-  Inbox,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  Share2,
-  Sliders,
-  Sparkles,
-  Trash2,
-  Undo2,
-} from 'lucide-react-native';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import Download from 'lucide-react-native/icons/download';
+import Flame from 'lucide-react-native/icons/flame';
+import FolderPlus from 'lucide-react-native/icons/folder-plus';
+import Inbox from 'lucide-react-native/icons/inbox';
+import MoreHorizontal from 'lucide-react-native/icons/ellipsis';
+import Pencil from 'lucide-react-native/icons/pencil';
+import Plus from 'lucide-react-native/icons/plus';
+import Share2 from 'lucide-react-native/icons/share-2';
+import Sliders from 'lucide-react-native/icons/sliders-vertical';
+import Sparkles from 'lucide-react-native/icons/sparkles';
+import Trash2 from 'lucide-react-native/icons/trash-2';
+import Undo2 from 'lucide-react-native/icons/undo-2';
 import React, { useState } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { showAlert } from '@/components/AppAlert';
 import { DeckOptionsModal } from '@/components/DeckOptionsModal';
+import { CAN_DROP_FILES } from '@/components/DropImport';
 import { Button, Group, IconButton, ScreenHeader, Sheet, SheetAction, TextField } from '@/components/ui';
 import type { AnkiDeck, DeckTreeNode } from '@/core/types';
 import { useCollection } from '@/state/CollectionContext';
@@ -258,7 +257,7 @@ export default function DecksScreen() {
           <View style={styles.today}>
             <Text style={[styles.todayTitle, { color: theme.text }]}>Add your first cards</Text>
             <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-              Import an Anki deck (.apkg or .colpkg), or write a card yourself.
+              Import an Anki deck (.apkg or .colpkg){CAN_DROP_FILES ? ' or drop one here' : ''}, or write a card yourself.
             </Text>
             <Button icon={Download} label="Import a deck" onPress={() => void importPackage()} />
           </View>

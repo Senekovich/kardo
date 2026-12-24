@@ -59,6 +59,8 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            SWIFT_OPTIMIZATION_LEVEL=-Osize \
+            GCC_OPTIMIZATION_LEVEL=z \
             build
 
       - name: Package Unsigned IPA (Kardo.ipa)
@@ -67,7 +69,11 @@ jobs:
           APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
           cp -R "$APP_PATH" dist/Payload/
           cd dist
-          zip -r -y Kardo.ipa Payload
+          # Only an Xcode archive strips debug symbols, and this is a plain build.
+          find Payload/*.app -type f | while read -r file; do
+            if file -b "$file" | grep -q '^Mach-O'; then xcrun strip -STx "$file"; fi
+          done
+          zip -9 -r -y Kardo.ipa Payload
           ls -lh Kardo.ipa
 
       - name: Upload Kardo.ipa Workflow Artifact

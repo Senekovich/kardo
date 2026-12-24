@@ -1,9 +1,10 @@
 import Constants from 'expo-constants';
-import { ChevronRight } from 'lucide-react-native';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { showAlert } from '@/components/AppAlert';
+import { CAN_DROP_FILES } from '@/components/DropImport';
 import {
   Group,
   OptionSheet,
@@ -180,7 +181,12 @@ export default function SettingsScreen() {
 
         <SectionTitle>Your collection</SectionTitle>
         <Group>
-          <Row first label="Import a deck" hint=".apkg or .colpkg" onPress={() => void importPackage()}>
+          <Row
+            first
+            label="Import a deck"
+            hint={CAN_DROP_FILES ? '.apkg or .colpkg. You can also drop files anywhere on the page.' : '.apkg or .colpkg'}
+            onPress={() => void importPackage()}
+          >
             <ChevronRight size={16} color={theme.textMuted} />
           </Row>
           <Row

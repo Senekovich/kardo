@@ -1,4 +1,8 @@
-import { Check, Minus, Plus, X, type LucideIcon } from 'lucide-react-native';
+import type { LucideIcon } from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
+import Minus from 'lucide-react-native/icons/minus';
+import Plus from 'lucide-react-native/icons/plus';
+import X from 'lucide-react-native/icons/x';
 import React, { useEffect, useState } from 'react';
 import {
   Animated,

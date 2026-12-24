@@ -1,6 +1,13 @@
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
-import { Bold, Brackets, ChevronDown, Code, Image as ImageIcon, Italic, Sigma, X } from 'lucide-react-native';
+import Bold from 'lucide-react-native/icons/bold';
+import Brackets from 'lucide-react-native/icons/brackets';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import Code from 'lucide-react-native/icons/code';
+import ImageIcon from 'lucide-react-native/icons/image';
+import Italic from 'lucide-react-native/icons/italic';
+import Sigma from 'lucide-react-native/icons/sigma';
+import X from 'lucide-react-native/icons/x';
 import React, { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, type TextInputInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';

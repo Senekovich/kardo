@@ -1,5 +1,11 @@
 import { useRouter } from 'expo-router';
-import { Check, Flag, PauseCircle, PlayCircle, Search, Trash2, X } from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
+import Flag from 'lucide-react-native/icons/flag';
+import PauseCircle from 'lucide-react-native/icons/circle-pause';
+import PlayCircle from 'lucide-react-native/icons/circle-play';
+import Search from 'lucide-react-native/icons/search';
+import Trash2 from 'lucide-react-native/icons/trash-2';
+import X from 'lucide-react-native/icons/x';
 import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';

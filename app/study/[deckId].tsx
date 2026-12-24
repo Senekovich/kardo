@@ -1,19 +1,17 @@
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import {
-  ChevronLeft,
-  CircleSlash,
-  Edit3,
-  EyeOff,
-  Flag,
-  Info,
-  MoreVertical,
-  PauseCircle,
-  PenTool,
-  Star,
-  Undo2,
-  Volume2,
-} from 'lucide-react-native';
+import ChevronLeft from 'lucide-react-native/icons/chevron-left';
+import CircleSlash from 'lucide-react-native/icons/circle-slash';
+import Edit3 from 'lucide-react-native/icons/pen-line';
+import EyeOff from 'lucide-react-native/icons/eye-off';
+import Flag from 'lucide-react-native/icons/flag';
+import Info from 'lucide-react-native/icons/info';
+import MoreVertical from 'lucide-react-native/icons/ellipsis-vertical';
+import PauseCircle from 'lucide-react-native/icons/circle-pause';
+import PenTool from 'lucide-react-native/icons/pen-tool';
+import Star from 'lucide-react-native/icons/star';
+import Undo2 from 'lucide-react-native/icons/undo-2';
+import Volume2 from 'lucide-react-native/icons/volume-2';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';

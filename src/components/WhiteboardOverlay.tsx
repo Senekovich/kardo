@@ -1,4 +1,6 @@
-import { Eraser, Undo2, X } from 'lucide-react-native';
+import Eraser from 'lucide-react-native/icons/eraser';
+import Undo2 from 'lucide-react-native/icons/undo-2';
+import X from 'lucide-react-native/icons/x';
 import React, { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
