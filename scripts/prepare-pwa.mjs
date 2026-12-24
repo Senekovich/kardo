@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -57,5 +58,19 @@ if (fs.existsSync(manifestPath) && rawBase) {
   }));
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
 }
+
+const buildFiles = fs
+  .readdirSync(outDir, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile())
+  .map((entry) => path.relative(outDir, path.join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
+  .filter((file) => /^(_expo|assets)\//.test(file) || file.endsWith('.wasm'))
+  .sort();
+const buildHash = createHash('sha256').update(html).update(buildFiles.join()).digest('hex').slice(0, 12);
+const swPath = path.join(outDir, 'sw.js');
+const sw = fs
+  .readFileSync(swPath, 'utf8')
+  .replace("'kardo-pwa-dev'", `'kardo-pwa-${buildHash}'`)
+  .replace('BUILD_FILES = []', `BUILD_FILES = ${JSON.stringify(buildFiles.map((file) => `./${file}`))}`);
+fs.writeFileSync(swPath, sw, 'utf8');
 
 console.log(`Prepared offline iOS PWA output in ${outDir} (base: ${prefix})`);

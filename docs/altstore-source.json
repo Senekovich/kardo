@@ -21,7 +21,7 @@
           "localizedDescription": "Kardo v1.0.0: FSRS-6 & SM-2 scheduling, full .apkg/.anki21b import/export, AnkiWeb sync, whiteboard scratchpad, and OLED dark mode.",
           "downloadURL": "https://github.com/Senekovich/kardo/releases/download/v1.0.0/Kardo.ipa",
           "size": 15161807,
-          "minOSVersion": "15.1"
+          "minOSVersion": "16.4"
         }
       ],
       "appPermissions": {

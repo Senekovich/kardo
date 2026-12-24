@@ -14,8 +14,8 @@ export function HeatmapGrid({ days, theme }: HeatmapGridProps) {
   const rows = 7;
   const cell = 11;
   const gap = 3;
-  const width = weeks * (cell + gap);
-  const height = rows * (cell + gap);
+  const width = weeks * (cell + gap) - gap;
+  const height = rows * (cell + gap) - gap;
 
   const visibleDays = days.slice(-weeks * rows);
   const dateLabel = (key: string) => new Date(key + 'T12:00:00').toLocaleDateString(undefined, {
@@ -46,7 +46,7 @@ export function HeatmapGrid({ days, theme }: HeatmapGridProps) {
         </Text>}
         <Text style={[styles.legendText, { color: theme.textMuted }]}>Today</Text>
       </View>
-      <Svg width="100%" height={height + 4} preserveAspectRatio="none" viewBox={`0 0 ${width} ${height}`}>
+      <Svg style={{ width: '100%', aspectRatio: width / height }} viewBox={`0 0 ${width} ${height}`}>
         {visibleDays.map((day, idx) => {
           const col = Math.floor(idx / rows);
           const row = idx % rows;
@@ -67,7 +67,7 @@ export function HeatmapGrid({ days, theme }: HeatmapGridProps) {
         <Text style={[styles.legendText, { color: theme.textMuted }]}>{visibleDays.filter(day => day.reviews > 0).length} active days</Text>
         <View style={styles.legendScale}>
           <Text style={[styles.legendText, { color: theme.textMuted }]}>Less</Text>
-          {[0, 0.2, 0.45, 0.7, 1].map((r, i) => (
+          {[0, 0.2, 0.4, 0.6, 1].map((r, i) => (
             <View
               key={i}
               style={[styles.legendDot, { backgroundColor: getColor(Math.round(r * maxReviews)) }]}
@@ -86,61 +86,35 @@ interface ForecastChartProps {
 }
 
 export function ForecastChart({ forecast, theme }: ForecastChartProps) {
-  const maxCount = Math.ceil(Math.max(4, ...forecast.map((f) => f.count)) / 2) * 2;
+  const maxCount = Math.max(1, ...forecast.map((f) => f.count));
   const chartHeight = 110;
-  const barWidth = 7;
-  const gap = 3;
-  const width = Math.max(1, forecast.length * (barWidth + gap));
+  const total = forecast.reduce((sum, day) => sum + day.count, 0);
 
   return (
     <View style={styles.wrap}>
       <View style={styles.axis}>
-        <Text style={[styles.legendText, { color: theme.textMuted }]}>Scale 0–{maxCount}</Text>
+        <Text style={[styles.legendText, { color: theme.textMuted }]}>
+          {total} due, up to {Math.max(0, ...forecast.map((f) => f.count))} a day
+        </Text>
         <View style={styles.legendScale}>
-          <View style={[styles.legendDot, { backgroundColor: theme.newBlue, opacity: 0.65 }]} />
+          <View style={[styles.legendDot, { backgroundColor: theme.easyViolet }]} />
           <Text style={[styles.legendText, { color: theme.textSecondary }]}>Young</Text>
           <View style={[styles.legendDot, { backgroundColor: theme.reviewGreen, marginLeft: 6 }]} />
           <Text style={[styles.legendText, { color: theme.textSecondary }]}>Mature</Text>
         </View>
       </View>
-      <Svg width="100%" height={chartHeight} preserveAspectRatio="none" viewBox={`0 0 ${width} ${chartHeight}`}>
-        {[0, 0.5, 1].map(level => (
-          <Rect key={level} x={0} y={chartHeight - 1 - level * (chartHeight - 10)}
-            width={width} height={1} fill={theme.border} />
+      <View style={[styles.bars, { height: chartHeight, borderBottomColor: theme.borderStrong }]}>
+        {forecast.map((day) => (
+          <View key={day.dayOffset} style={[styles.bar, { height: (day.count / maxCount) * (chartHeight - 8) }]}>
+            <View style={{ flex: day.count - day.matureCount, backgroundColor: theme.easyViolet }} />
+            <View style={{ flex: day.matureCount, backgroundColor: theme.reviewGreen }} />
+          </View>
         ))}
-        {forecast.map((day, idx) => {
-          const totalH = Math.max(2, (day.count / maxCount) * (chartHeight - 10));
-          const matureH = (day.matureCount / maxCount) * (chartHeight - 10);
-          const x = idx * (barWidth + gap);
-          return (
-            <React.Fragment key={day.dayOffset}>
-              <Rect
-                x={x}
-                y={chartHeight - totalH}
-                width={barWidth}
-                height={totalH}
-                rx={2.5}
-                fill={day.count > 0 ? theme.newBlue : theme.surfaceMuted}
-                opacity={day.count > 0 ? 0.65 : 0.7}
-              />
-              {matureH > 0 && (
-                <Rect
-                  x={x}
-                  y={chartHeight - matureH}
-                  width={barWidth}
-                  height={matureH}
-                  rx={2.5}
-                  fill={theme.reviewGreen}
-                />
-              )}
-            </React.Fragment>
-          );
-        })}
-      </Svg>
+      </View>
       <View style={styles.legend}>
         <Text style={[styles.legendText, { color: theme.textMuted }]}>Today</Text>
-        <Text style={[styles.legendText, { color: theme.textMuted }]}>+15d</Text>
-        <Text style={[styles.legendText, { color: theme.textMuted }]}>+{forecast[forecast.length - 1]?.dayOffset ?? 0}d</Text>
+        <Text style={[styles.legendText, { color: theme.textMuted }]}>In 15 days</Text>
+        <Text style={[styles.legendText, { color: theme.textMuted }]}>In {forecast[forecast.length - 1].dayOffset} days</Text>
       </View>
     </View>
   );
@@ -157,5 +131,7 @@ const styles = StyleSheet.create({
   },
   legendScale: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   legendDot: { width: 10, height: 10, borderRadius: 2.5 },
-  legendText: { fontFamily: FONTS.mono, fontSize: 10 },
+  legendText: { fontFamily: FONTS.sansMedium, fontSize: 12, fontVariant: ['tabular-nums'] },
+  bars: { flexDirection: 'row', alignItems: 'flex-end', gap: 2, borderBottomWidth: 1 },
+  bar: { flex: 1, justifyContent: 'flex-end', borderTopLeftRadius: 3, borderTopRightRadius: 3, overflow: 'hidden' },
 });

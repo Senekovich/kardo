@@ -1,5 +1,6 @@
 import * as SQLite from 'expo-sqlite';
 import type { SqlDriver, SqlParam } from './driver.types';
+import { withoutWalHeader } from './journalMode';
 
 export type { SqlDriver, SqlParam } from './driver.types';
 
@@ -18,7 +19,7 @@ export class ExpoSqliteDriver implements SqlDriver {
 
   static async fromBytes(bytes?: Uint8Array): Promise<ExpoSqliteDriver> {
     if (bytes && bytes.length > 0) {
-      const db = await SQLite.deserializeDatabaseAsync(bytes);
+      const db = await SQLite.deserializeDatabaseAsync(withoutWalHeader(bytes));
       return new ExpoSqliteDriver(db);
     }
     const db = await SQLite.openDatabaseAsync(':memory:');

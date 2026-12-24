@@ -1,32 +1,16 @@
 import { useRouter } from 'expo-router';
-import {
-  CheckSquare,
-  Flag,
-  PauseCircle,
-  PlayCircle,
-  Search,
-  Square,
-  Trash2,
-  X,
-} from 'lucide-react-native';
+import { Check, Flag, PauseCircle, PlayCircle, Search, Trash2, X } from 'lucide-react-native';
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Alert,
-  FlatList,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { showAlert } from '@/components/AppAlert';
+import { Chip, IconButton, ScreenHeader, TextField } from '@/components/ui';
 import { stripHtml } from '@/core/database/repository';
 import { formatInterval } from '@/core/scheduler/scheduler';
 import { filterCardsByAnkiQuery } from '@/core/search/queryParser';
-import type { CardFlag, CardWithNote } from '@/core/types';
+import type { AnkiCard, CardFlag, CardWithNote } from '@/core/types';
 import { useCollection } from '@/state/CollectionContext';
-import { FLAG_COLORS, FONTS } from '@/theme/tokens';
+import { FLAG_COLORS, FONTS, type ThemePalette } from '@/theme/tokens';
 
 const QUICK_FILTERS = [
   { label: 'Due', token: 'is:due' },
@@ -35,272 +19,242 @@ const QUICK_FILTERS = [
   { label: 'Suspended', token: 'is:suspended' },
   { label: 'Leech', token: 'is:leech' },
   { label: 'Marked', token: 'is:marked' },
-  { label: 'Flagged', token: 'flag:1' },
+  { label: 'Flagged', token: 'flag:any' },
 ];
+
+function previewText(field = ''): string {
+  return stripHtml(
+    field
+      .replace(/\{\{c\d+::([\s\S]*?)(?:::[^{}]*?)?\}\}/gi, '$1')
+      .replace(/\[sound:[^\]]*\]/gi, ' ')
+      .replace(/<img[^>]*>/gi, ' (image) ')
+      .replace(/\\[()[\]]|\[\/?(?:latex|\$\$?)\]/g, ' ')
+  );
+}
+
+function cardState(card: AnkiCard, theme: ThemePalette): { label: string; color: string } {
+  if (card.queue === -1) return { label: 'Suspended', color: theme.againRed };
+  if (card.queue < -1) return { label: 'Buried', color: theme.textMuted };
+  if (card.type === 0) return { label: 'New', color: theme.newBlue };
+  if (card.type === 2) return { label: formatInterval(card.ivl), color: theme.reviewGreen };
+  return { label: 'Learning', color: theme.learnAmber };
+}
 
 export default function BrowseScreen() {
   const router = useRouter();
   const { repo, theme, revision, refresh } = useCollection();
-  const [searchFocused, setSearchFocused] = useState(false);
   const [query, setQuery] = useState('');
-  const [allItems, setAllItems] = useState<CardWithNote[]>([]);
+  const [allItems, setAllItems] = useState<CardWithNote[] | null>(null);
+  const [loadedAtSec, setLoadedAtSec] = useState(0);
+  const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
   useEffect(() => {
-    if (!repo) return;
-    repo.getAllCardsWithNotes().then(setAllItems).catch(() => {});
+    void repo?.getAllCardsWithNotes().then((items) => {
+      setAllItems(items);
+      setLoadedAtSec(Math.floor(Date.now() / 1000));
+    });
   }, [repo, revision]);
 
   const filtered = useMemo(() => {
-    if (!repo) return allItems;
+    if (!repo || !allItems) return [];
     return filterCardsByAnkiQuery(allItems, query, {
       todayDayIndex: repo.getTodayDayIndex(),
-      nowSec: Math.floor(Date.now() / 1000),
+      nowSec: loadedAtSec,
     });
-  }, [allItems, query, repo]);
+  }, [allItems, loadedAtSec, query, repo]);
 
-  const [startingSelection, setStartingSelection] = useState(false);
-  const selectMode = startingSelection || selectedIds.size > 0;
+  const queryTokens = query.split(/\s+/).filter(Boolean);
+
+  const toggleFilter = (token: string) => {
+    const next = queryTokens.includes(token) ? queryTokens.filter((t) => t !== token) : [...queryTokens, token];
+    setQuery(next.join(' '));
+  };
 
   const toggleSelect = (cid: number) => {
-    setStartingSelection(false);
+    setSelecting(true);
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(cid)) next.delete(cid);
-      else next.add(cid);
+      if (!next.delete(cid)) next.add(cid);
       return next;
     });
   };
 
-  const toggleFilterChip = (token: string) => {
-    setQuery((prev) => {
-      if (prev.includes(token)) {
-        return prev.replace(token, '').replace(/\s+/g, ' ').trim();
-      }
-      return `${prev} ${token}`.trim();
-    });
+  const endSelection = () => {
+    setSelecting(false);
+    setSelectedIds(new Set());
   };
 
   const bulkSuspend = async (suspend: boolean) => {
-    if (!repo || selectedIds.size === 0) return;
-    await repo.suspendCards(Array.from(selectedIds), suspend);
-    setSelectedIds(new Set());
+    await repo?.suspendCards([...selectedIds], suspend);
+    endSelection();
     await refresh();
   };
 
   const bulkFlag = async (flag: CardFlag) => {
-    if (!repo || selectedIds.size === 0) return;
-    for (const cid of selectedIds) {
-      await repo.setCardFlag(cid, flag);
-    }
-    setSelectedIds(new Set());
+    for (const cid of selectedIds) await repo?.setCardFlag(cid, flag);
+    endSelection();
     await refresh();
   };
 
   const bulkDelete = () => {
-    if (!repo || selectedIds.size === 0) return;
-    const selectedNotes = Array.from(
-      new Set(allItems.filter((i) => selectedIds.has(i.card.id)).map((i) => i.note.id))
-    );
-    Alert.alert(
-      'Delete Notes?',
-      `Delete ${selectedNotes.length} note(s) and all associated cards?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            await repo.deleteNotes(selectedNotes);
-            setSelectedIds(new Set());
-            await refresh();
-          },
+    const items = allItems?.filter((i) => selectedIds.has(i.card.id)) ?? [];
+    const noteIds = [...new Set(items.map((i) => i.note.id))];
+    const notes = noteIds.length === 1 ? 'this note' : `${noteIds.length} notes`;
+    showAlert(`Delete ${notes}?`, 'Every card made from the selected notes is deleted too.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          await repo?.deleteNotes(noteIds);
+          endSelection();
+          await refresh();
         },
-      ]
-    );
+      },
+    ]);
   };
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
-      <View style={styles.header}>
-        <Text style={[styles.title, { color: theme.text }]}>Browse</Text>
-        <View style={styles.headerActions}>
-          <Text style={[styles.countBadge, { color: theme.textMuted }]} numberOfLines={1}>
-            {filtered.length} / {allItems.length}
-          </Text>
-          <Pressable
-            hitSlop={5}
-            onPress={() => {
-              setStartingSelection(!selectMode);
-              setSelectedIds(new Set());
-            }}
-            style={({ pressed }) => [styles.selectButton, { backgroundColor: pressed ? theme.surfaceMuted : theme.accentSoft }]}
-          >
-            <Text style={[styles.chipText, { color: theme.accent }]}>{selectMode ? 'Cancel' : 'Select'}</Text>
-          </Pressable>
-        </View>
-      </View>
+      <ScreenHeader title="Browse">
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => (selecting ? endSelection() : setSelecting(true))}
+          style={({ pressed }) => [styles.selectButton, pressed && { opacity: 0.6 }]}
+        >
+          <Text style={[styles.selectText, { color: theme.accent }]}>{selecting ? 'Cancel' : 'Select'}</Text>
+        </Pressable>
+      </ScreenHeader>
 
-      {/* Search Bar */}
-      <View style={[styles.searchBox, { backgroundColor: theme.surface, borderColor: searchFocused ? theme.accent : theme.borderStrong }]}>
-        <Search size={18} color={searchFocused ? theme.accent : theme.textMuted} />
-        <TextInput
+      <View style={styles.search}>
+        <TextField
+          accessibilityLabel="Search cards"
           value={query}
           onChangeText={setQuery}
-          accessibilityLabel="Search cards"
-          onFocus={() => setSearchFocused(true)}
-          onBlur={() => setSearchFocused(false)}
-          placeholder="Search cards, deck: or tag:"
-          placeholderTextColor={theme.textMuted}
+          placeholder="Search, or try deck: and tag:"
           autoCapitalize="none"
           autoCorrect={false}
-          style={[styles.searchInput, { color: theme.text }]}
+          style={styles.searchInput}
         />
+        <View pointerEvents="none" style={styles.searchIcon}>
+          <Search size={18} color={theme.textMuted} />
+        </View>
         {query.length > 0 && (
-          <Pressable onPress={() => setQuery('')} hitSlop={8}>
-            <X size={16} color={theme.textMuted} />
-          </Pressable>
+          <View style={styles.searchClear}>
+            <IconButton icon={X} label="Clear search" color={theme.textMuted} onPress={() => setQuery('')} />
+          </View>
         )}
       </View>
 
-      {/* Quick Filter Chips */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.chipsRow}
-        style={styles.chipsScroll}
-      >
-        {QUICK_FILTERS.map((f) => {
-          const active = query.includes(f.token);
-          return (
-            <Pressable
-              key={f.token}
-              accessibilityState={{ selected: active }}
-              onPress={() => toggleFilterChip(f.token)}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: active ? theme.accent : theme.surface,
-                  borderColor: active ? theme.accent : theme.border,
-                },
-              ]}
-            >
-              <Text style={[styles.chipText, { color: active ? theme.accentText : theme.textSecondary }]}>
-                {f.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-
-      {/* Bulk Action Bar */}
-      {selectedIds.size > 0 && (
-        <View style={[styles.bulkBar, { backgroundColor: theme.surfaceElevated, borderColor: theme.borderStrong }]}>
+      {selectedIds.size > 0 ? (
+        <View style={styles.bulkBar}>
           <Text style={[styles.bulkCount, { color: theme.text }]}>{selectedIds.size} selected</Text>
-          <View style={styles.bulkActions}>
-            <Pressable accessibilityLabel="Suspend cards" hitSlop={2} onPress={() => bulkSuspend(true)} style={[styles.bulkBtn, { backgroundColor: theme.surfaceMuted }]}>
-              <PauseCircle size={16} color={theme.learnAmber} />
-            </Pressable>
-            <Pressable accessibilityLabel="Unsuspend cards" hitSlop={2} onPress={() => bulkSuspend(false)} style={[styles.bulkBtn, { backgroundColor: theme.surfaceMuted }]}>
-              <PlayCircle size={16} color={theme.reviewGreen} />
-            </Pressable>
-            <Pressable accessibilityLabel="Flag red" hitSlop={2} onPress={() => bulkFlag(1)} style={[styles.bulkBtn, { backgroundColor: theme.surfaceMuted }]}>
-              <Flag size={16} color={FLAG_COLORS[1].color} />
-            </Pressable>
-            <Pressable accessibilityLabel="Delete notes" hitSlop={2} onPress={bulkDelete} style={[styles.bulkBtn, { backgroundColor: theme.againRedSoft }]}>
-              <Trash2 size={16} color={theme.againRed} />
-            </Pressable>
-          </View>
+          <IconButton icon={PauseCircle} label="Suspend" onPress={() => void bulkSuspend(true)} />
+          <IconButton icon={PlayCircle} label="Unsuspend" onPress={() => void bulkSuspend(false)} />
+          <IconButton icon={Flag} label="Flag red" color={FLAG_COLORS[1].color} onPress={() => void bulkFlag(1)} />
+          <IconButton icon={Trash2} label="Delete notes" color={theme.againRed} onPress={bulkDelete} />
         </View>
+      ) : (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chips}
+          style={styles.chipsScroll}
+        >
+          {QUICK_FILTERS.map((f) => (
+            <Chip
+              key={f.token}
+              label={f.label}
+              selected={queryTokens.includes(f.token)}
+              onPress={() => toggleFilter(f.token)}
+            />
+          ))}
+        </ScrollView>
       )}
 
-      {/* Cards List */}
       <FlatList
         data={filtered}
+        extraData={selectedIds}
         keyExtractor={(item) => String(item.card.id)}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-        ListEmptyComponent={
-          <View style={styles.emptyBox}>
-            <Text style={[styles.emptyTitle, { color: theme.text }]}>No matching cards</Text>
-            <Text style={[styles.emptySub, { color: theme.textMuted }]}>
-              Try clearing your search or using Anki filters like is:due or tag:cardiology
+        contentContainerStyle={styles.list}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          filtered.length > 0 ? (
+            <Text style={[styles.resultCount, { color: theme.textMuted }]}>
+              {filtered.length} {filtered.length === 1 ? 'card' : 'cards'}
             </Text>
-          </View>
+          ) : undefined
+        }
+        ListEmptyComponent={
+          allItems ? (
+            <View style={styles.empty}>
+              <Text style={[styles.emptyTitle, { color: theme.text }]}>
+                {allItems.length === 0 ? 'No cards yet' : 'No matching cards'}
+              </Text>
+              <Text style={[styles.emptyText, { color: theme.textMuted }]}>
+                {allItems.length === 0
+                  ? 'Add a card or import a deck from the Decks tab.'
+                  : 'Clear the search, or use a filter such as is:due or tag:cardiology.'}
+              </Text>
+            </View>
+          ) : undefined
         }
         renderItem={({ item }) => {
-          const isSelected = selectedIds.has(item.card.id);
-          const isSuspended = item.card.queue === -1;
-          const isBuried = item.card.queue === -2 || item.card.queue === -3;
-          const statusColor = isSuspended ? theme.againRed : isBuried ? theme.textMuted
-            : item.card.type === 0 ? theme.newBlue : item.card.type === 2 ? theme.reviewGreen : theme.learnAmber;
-          const flagColor = FLAG_COLORS[item.card.flags]?.color;
-          const preview = stripHtml(item.note.flds[0] ?? '') || '(Empty front)';
-          const subPreview = stripHtml(item.note.flds[1] ?? '');
-
+          const selected = selectedIds.has(item.card.id);
+          const state = cardState(item.card, theme);
+          const back = previewText(item.note.flds[1]);
+          const details = [item.deck.name.split('::').pop(), ...item.note.tags.slice(0, 2).map((t) => `#${t}`)];
           return (
             <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
               onPress={() => {
-                if (selectMode) toggleSelect(item.card.id);
+                if (selecting) toggleSelect(item.card.id);
                 else router.push(`/editor?noteId=${item.note.id}`);
               }}
               onLongPress={() => toggleSelect(item.card.id)}
-              accessibilityState={{ selected: isSelected }}
               style={({ pressed }) => [
                 styles.row,
-                {
-                  backgroundColor: pressed ? theme.surfaceMuted : isSelected ? theme.accentSoft : theme.surface,
-                  borderColor: isSelected ? theme.accent : theme.border,
-                  borderLeftColor: isSelected ? theme.accent : statusColor,
-                },
+                { borderTopColor: theme.borderStrong },
+                selected && { backgroundColor: theme.accentSoft },
+                pressed && { backgroundColor: theme.surfaceMuted },
               ]}
             >
-              {selectMode && (
-                <View style={styles.checkWrap}>
-                  {isSelected ? (
-                    <CheckSquare size={18} color={theme.accent} />
-                  ) : (
-                    <Square size={18} color={theme.textMuted} />
-                  )}
+              {selecting && (
+                <View
+                  style={[
+                    styles.check,
+                    { borderColor: selected ? theme.accent : theme.textMuted },
+                    selected && { backgroundColor: theme.accent },
+                  ]}
+                >
+                  {selected && <Check size={14} color={theme.accentText} strokeWidth={3} />}
                 </View>
               )}
-
               <View style={styles.rowBody}>
-                <View style={styles.rowTop}>
-                  <Text style={[styles.rowFront, { color: theme.text }]} numberOfLines={2}>
-                    {preview}
-                  </Text>
-                  {item.card.flags > 0 && (
-                    <View style={[styles.flagDot, { backgroundColor: flagColor }]} />
-                  )}
-                </View>
-
-                {subPreview.length > 0 && (
-                  <Text style={[styles.rowBack, { color: theme.textMuted }]} numberOfLines={1}>
-                    {subPreview}
+                <Text style={[styles.front, { color: theme.text }]} numberOfLines={2}>
+                  {previewText(item.note.flds[0]) || 'Empty front'}
+                </Text>
+                {back.length > 0 && (
+                  <Text style={[styles.back, { color: theme.textSecondary }]} numberOfLines={1}>
+                    {back}
                   </Text>
                 )}
-
-                <View style={styles.rowMeta}>
-                  <Text style={[styles.metaDeck, { color: theme.textSecondary }]} numberOfLines={1}>
-                    {item.deck.name}
-                  </Text>
-                  <Text style={[styles.metaDot, { color: theme.textMuted }]}>·</Text>
-                  <Text style={[styles.metaIvl, { color: statusColor }]}>
-                    {isSuspended
-                      ? 'Suspended'
-                      : isBuried
-                        ? 'Buried'
-                        : item.card.type === 0
-                          ? 'New'
-                          : formatInterval(item.card.ivl)}
-                  </Text>
-                  {item.note.tags.slice(0, 2).map((t) => (
-                    <View key={t} style={[styles.tagPill, { backgroundColor: theme.surfaceMuted }]}>
-                      <Text style={[styles.tagText, { color: theme.textMuted }]} numberOfLines={1}>#{t}</Text>
-                    </View>
-                  ))}
-                </View>
+                <Text style={[styles.details, { color: theme.textMuted }]} numberOfLines={1}>
+                  {details.join('  ')}
+                </Text>
+              </View>
+              <View style={styles.rowState}>
+                <Text style={[styles.state, { color: state.color }]}>{state.label}</Text>
+                {item.card.flags > 0 && (
+                  <Flag
+                    accessibilityLabel={`${FLAG_COLORS[item.card.flags].name} flag`}
+                    size={14}
+                    color={FLAG_COLORS[item.card.flags].color}
+                    fill={FLAG_COLORS[item.card.flags].color}
+                  />
+                )}
               </View>
             </Pressable>
           );
@@ -312,94 +266,41 @@ export default function BrowseScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  header: {
+  selectButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
+  selectText: { fontFamily: FONTS.sansSemi, fontSize: 15 },
+  search: { marginHorizontal: 16, marginTop: 6 },
+  searchInput: { paddingLeft: 42, paddingRight: 44 },
+  searchIcon: { position: 'absolute', left: 14, top: 14 },
+  searchClear: { position: 'absolute', right: 1, top: 1 },
+  chipsScroll: { height: 56, flexGrow: 0, flexShrink: 0 },
+  chips: { paddingHorizontal: 16, gap: 8, alignItems: 'center' },
+  bulkBar: { height: 56, flexDirection: 'row', alignItems: 'center', paddingLeft: 20, paddingRight: 12 },
+  bulkCount: { flex: 1, fontFamily: FONTS.sansSemi, fontSize: 15, fontVariant: ['tabular-nums'] },
+  list: { paddingBottom: 32 },
+  resultCount: { fontFamily: FONTS.sansMedium, fontSize: 13, paddingHorizontal: 20, paddingBottom: 8 },
+  row: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 12,
     paddingHorizontal: 20,
-    paddingTop: 8,
-    paddingBottom: 12,
+    paddingVertical: 13,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
-  title: { fontFamily: FONTS.serif, fontSize: 36 },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 12, flexShrink: 1 },
-  selectButton: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20 },
-  countBadge: { flexShrink: 1, fontFamily: FONTS.mono, fontSize: 12 },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginHorizontal: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  searchInput: {
-    flex: 1,
-    fontFamily: FONTS.sans,
-    fontSize: 14,
-    padding: 0,
-  },
-  chipsScroll: { height: 44, flexGrow: 0, flexShrink: 0, marginTop: 6 },
-  chipsRow: { paddingHorizontal: 20, gap: 8, alignItems: 'center' },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  chipText: { fontFamily: FONTS.sansSemi, fontSize: 12 },
-  bulkBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginHorizontal: 20,
-    marginTop: 6,
-    flexWrap: 'wrap',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  bulkCount: { fontFamily: FONTS.sansBold, fontSize: 13 },
-  bulkActions: { flexDirection: 'row', gap: 7 },
-  bulkBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
+  check: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  listContent: { padding: 20, paddingTop: 12, gap: 8, paddingBottom: 40 },
-  row: {
-    borderLeftWidth: 3,
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 14,
-    borderRadius: 14,
-    borderWidth: 1,
-    gap: 10,
-  },
-  checkWrap: { marginRight: 2 },
-  rowBody: { flex: 1 },
-  rowTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  rowFront: { fontFamily: FONTS.sansSemi, fontSize: 15, lineHeight: 21, flex: 1 },
-  flagDot: { width: 9, height: 9, borderRadius: 4.5 },
-  rowBack: { fontFamily: FONTS.sans, fontSize: 13, marginTop: 3 },
-  rowMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 7,
-  },
-  metaDeck: { fontFamily: FONTS.sansMedium, fontSize: 11, maxWidth: 150 },
-  metaDot: { fontSize: 11 },
-  metaIvl: { fontFamily: FONTS.monoSemi, fontSize: 11 },
-  tagPill: { maxWidth: '100%', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
-  tagText: { fontFamily: FONTS.mono, fontSize: 10 },
-  emptyBox: { paddingVertical: 64, alignItems: 'center', paddingHorizontal: 32 },
-  emptyTitle: { fontFamily: FONTS.sansBold, fontSize: 16 },
-  emptySub: { fontFamily: FONTS.sans, fontSize: 13, textAlign: 'center', marginTop: 6 },
+  rowBody: { flex: 1, gap: 2 },
+  front: { fontFamily: FONTS.sansSemi, fontSize: 16, lineHeight: 22 },
+  back: { fontFamily: FONTS.sans, fontSize: 14, lineHeight: 20 },
+  details: { fontFamily: FONTS.sans, fontSize: 13, lineHeight: 18 },
+  rowState: { alignItems: 'flex-end', gap: 6, paddingTop: 2 },
+  state: { fontFamily: FONTS.sansSemi, fontSize: 13, fontVariant: ['tabular-nums'] },
+  empty: { paddingVertical: 72, paddingHorizontal: 40, alignItems: 'center', gap: 6 },
+  emptyTitle: { fontFamily: FONTS.sansBold, fontSize: 18 },
+  emptyText: { fontFamily: FONTS.sans, fontSize: 15, lineHeight: 22, textAlign: 'center' },
 });

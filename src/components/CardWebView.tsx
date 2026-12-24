@@ -1,10 +1,29 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
+import type { AppPreferences } from '@/core/types';
 
 export type CardWebViewMessage =
   | { type: 'playAudio'; file: string }
   | { type: 'typeInput'; value: string }
-  | { type: 'submitAnswer' };
+  | { type: 'submitAnswer' }
+  | { type: 'gesture'; gesture: keyof AppPreferences['gestures'] };
+
+async function blobToDataUrl(url: string): Promise<string> {
+  const blob = await (await fetch(url)).blob();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** The sandboxed frame has its own origin and cannot open this page's blob: URLs. */
+async function inlineBlobs(html: string): Promise<string> {
+  const urls = [...new Set(html.match(/blob:[^"'\s)]+/g) ?? [])];
+  const dataUrls = await Promise.all(urls.map(blobToDataUrl));
+  return urls.reduce((out, url, i) => out.replaceAll(url, dataUrls[i]), html);
+}
 
 interface CardWebViewProps {
   html: string;
@@ -14,10 +33,22 @@ interface CardWebViewProps {
 }
 
 export function CardWebView({ html, baseUrl, backgroundColor, onMessage }: CardWebViewProps) {
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const [frameHtml, setFrameHtml] = useState('');
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    let current = true;
+    void inlineBlobs(html).then((out) => current && setFrameHtml(out));
+    return () => {
+      current = false;
+    };
+  }, [html]);
+
   useEffect(() => {
     if (Platform.OS !== 'web' || !onMessage) return;
     const handler = (event: MessageEvent) => {
-      if (typeof event.data !== 'string') return;
+      if (event.source !== frameRef.current?.contentWindow || typeof event.data !== 'string') return;
       try {
         const parsed = JSON.parse(event.data) as CardWebViewMessage;
         if (parsed && typeof parsed.type === 'string') {
@@ -35,9 +66,11 @@ export function CardWebView({ html, baseUrl, backgroundColor, onMessage }: CardW
     return (
       <View style={[styles.container, { backgroundColor }]}>
         {React.createElement('iframe', {
-          srcDoc: html,
-          title: 'Kardo Card Canvas',
-          sandbox: 'allow-scripts allow-same-origin',
+          ref: frameRef,
+          srcDoc: frameHtml,
+          title: 'Card',
+          // No allow-same-origin: scripts in imported decks must not reach the collection or the sync key.
+          sandbox: 'allow-scripts',
           style: {
             width: '100%',
             height: '100%',

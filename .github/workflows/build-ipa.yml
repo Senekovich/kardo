@@ -85,6 +85,7 @@ jobs:
           VERSION="${TAG#v}"
           IPA_SIZE=$(stat -f%z dist/Kardo.ipa)
           RELEASE_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          MIN_OS=$(plutil -extract MinimumOSVersion raw dist/Payload/*.app/Info.plist)
           DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/Kardo.ipa"
 
           gh release create "$TAG" dist/Kardo.ipa \
@@ -104,7 +105,7 @@ jobs:
               localizedDescription: 'Kardo ${TAG}: FSRS-6 & SM-2 scheduling, full .apkg/.anki21b import/export, AnkiWeb sync, whiteboard scratchpad, and OLED dark mode.',
               downloadURL: '${DOWNLOAD_URL}',
               size: ${IPA_SIZE},
-              minOSVersion: '15.1'
+              minOSVersion: '${MIN_OS}'
             });
             fs.writeFileSync(p, JSON.stringify(feed, null, 2) + '\n');
           "

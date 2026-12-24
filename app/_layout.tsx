@@ -16,10 +16,13 @@ import React, { useEffect } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AlertHost } from '@/components/AppAlert';
+import { Button } from '@/components/ui';
 import { CollectionProvider, useCollection } from '@/state/CollectionContext';
+import { FONTS } from '@/theme/tokens';
 
 function RootNavigator() {
-  const { ready, theme } = useCollection();
+  const { ready, initError, retryInit, theme } = useCollection();
   const { width } = useWindowDimensions();
   const usePhoneFrame = Platform.OS === 'web' && width >= 520;
 
@@ -31,13 +34,23 @@ function RootNavigator() {
       typeof window !== 'undefined' &&
       (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
     if (isLocalDev) return;
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register(`${process.env.EXPO_BASE_URL ?? ''}/sw.js`).catch(() => {});
   }, []);
 
   const content = !ready ? (
     <View style={[styles.boot, { backgroundColor: theme.bg }]}>
-      <ActivityIndicator size="small" color={theme.accent} />
-      <Text style={[styles.bootText, { color: theme.textMuted }]}>Opening collection...</Text>
+      {initError ? (
+        <>
+          <Text style={[styles.bootTitle, { color: theme.text }]}>Your collection could not be opened</Text>
+          <Text style={[styles.bootText, { color: theme.textMuted }]}>{initError}</Text>
+          <Button label="Try again" onPress={retryInit} />
+        </>
+      ) : (
+        <>
+          <ActivityIndicator size="small" color={theme.accent} />
+          <Text style={[styles.bootText, { color: theme.textMuted }]}>Opening collection...</Text>
+        </>
+      )}
     </View>
   ) : (
     <>
@@ -66,6 +79,7 @@ function RootNavigator() {
           }}
         />
       </Stack>
+      <AlertHost />
     </>
   );
 
@@ -129,12 +143,11 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
+    gap: 14,
+    padding: 32,
   },
-  bootText: {
-    fontSize: 13,
-    letterSpacing: 0.3,
-  },
+  bootTitle: { fontFamily: FONTS.serif, fontSize: 30, textAlign: 'center' },
+  bootText: { fontFamily: FONTS.sans, fontSize: 14, textAlign: 'center' },
   phoneStage: {
     flex: 1,
     backgroundColor: '#0E0F12',

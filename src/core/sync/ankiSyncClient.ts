@@ -1,10 +1,22 @@
 import { gunzipSync, gzipSync, strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { decompress as zstdDecompress } from 'fzstd';
-import { exportApkgBuffer, importApkgBuffer, type MediaStoreCallbacks } from '../apkg/codec';
-import type { AnkiRepository } from '../database/repository';
+import {
+  exportApkgBuffer,
+  replaceCollection,
+  serializeForFullUpload,
+  type MediaStoreCallbacks,
+} from '../apkg/codec';
+import { FIELD_SEPARATOR, computeFieldChecksum, stripHtml, type AnkiRepository } from '../database/repository';
+import { sha1Hex } from '../sha1';
+import type { AnkiDeck, CollectionMeta, DeckConfig, NoteType } from '../types';
 
 export const DEFAULT_ANKIWEB_SYNC_URL = 'https://sync.ankiweb.net/';
-export const ANKI_SYNC_PROTOCOL_VERSION = 11;
+// Version 11 needs a zstd compressor and exchanges protobuf schemas. Version 10 carries the same data as
+// gzipped multipart forms with the JSON schema Kardo stores.
+export const ANKI_SYNC_PROTOCOL_VERSION = 10;
+const CHUNK_SIZE = 250;
+const MEDIA_BATCH_FILES = 25;
+const MEDIA_BATCH_BYTES = 2_500_000;
 export const KARDO_CLIENT_VERSION = 'kardo,1.0.0,ios';
 
 export interface SyncAuth {
@@ -51,6 +63,7 @@ export type SyncResult =
       newUsn: number;
       mediaDownloaded: number;
       mediaUploaded: number;
+      mediaError?: string;
       serverMessage?: string;
     }
   | {
@@ -88,534 +101,466 @@ function decodeServerPayload(bytes: Uint8Array): Uint8Array {
   return bytes;
 }
 
+interface Session {
+  endpoint: string;
+  hostKey: string;
+  sessionKey: string;
+}
+
+type Emit = (stage: SyncProgressEvent['stage'], message: string, percent: number) => void;
+
+interface MediaResult {
+  downloaded: number;
+  uploaded: number;
+  error?: string;
+}
+
+interface Graves {
+  cards: number[];
+  notes: number[];
+  decks: number[];
+}
+
+interface Chunk {
+  done: boolean;
+  revlog?: (string | number)[][];
+  cards?: (string | number)[][];
+  notes?: (string | number)[][];
+}
+
+function buildMultipart(fields: Record<string, string>, data: Uint8Array): { contentType: string; body: Uint8Array } {
+  const boundary = `kardo${randomSessionKey()}${randomSessionKey()}`;
+  const head = Object.entries(fields)
+    .map(([name, value]) => `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`)
+    .join('');
+  const start = strToU8(
+    `${head}--${boundary}\r\nContent-Disposition: form-data; name="data"; filename="data"\r\n` +
+      'Content-Type: application/octet-stream\r\n\r\n'
+  );
+  const end = strToU8(`\r\n--${boundary}--\r\n`);
+  const body = new Uint8Array(start.length + data.length + end.length);
+  body.set(start);
+  body.set(data, start.length);
+  body.set(end, start.length + data.length);
+  return { contentType: `multipart/form-data; boundary=${boundary}`, body };
+}
+
 export class AnkiSyncClient {
   private fetchFn: typeof fetch;
 
   constructor(fetchImpl?: typeof fetch) {
-    this.fetchFn = fetchImpl ?? fetch;
+    // Browsers reject `fetch` when it is called as a method of another object.
+    this.fetchFn = fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
-  private async postJson<T>(
-    baseUrl: string,
+  private async post(
+    session: Session,
     path: string,
-    body: unknown,
-    auth?: { hostKey: string; sessionKey: string }
-  ): Promise<T> {
-    const url = `${normalizeBaseUrl(baseUrl)}${path}`;
-    const rawJson = strToU8(JSON.stringify(body ?? {}));
-    const compressed = gzipSync(rawJson);
-
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/octet-stream',
-      'anki-sync': JSON.stringify({
-        v: ANKI_SYNC_PROTOCOL_VERSION,
-        k: auth?.hostKey ?? '',
-        c: 1,
-        s: auth?.sessionKey ?? randomSessionKey(),
-      }),
-    };
-
-    const res = await this.fetchFn(url, {
+    payload: { json: unknown } | { raw: Uint8Array }
+  ): Promise<{ bytes: Uint8Array; url: string }> {
+    const isJson = 'json' in payload;
+    const { contentType, body } = buildMultipart(
+      {
+        c: isJson ? '1' : '0',
+        k: session.hostKey,
+        s: session.sessionKey,
+        v: KARDO_CLIENT_VERSION,
+      },
+      isJson ? gzipSync(strToU8(JSON.stringify(payload.json))) : payload.raw
+    );
+    const res = await this.fetchFn(`${session.endpoint}${path}`, {
       method: 'POST',
-      headers,
-      body: compressed as unknown as BodyInit,
+      headers: { 'Content-Type': contentType },
+      body: body as unknown as BodyInit,
     });
 
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      if (res.status === 403) {
-        throw new Error('Authentication failed (403). Check your username, password, or sync server URL.');
-      }
-      throw new Error(`Sync endpoint ${path} failed (${res.status}): ${errText || res.statusText}`);
+    if (res.status === 403) {
+      throw new Error('The sync server rejected your sign-in. Check your username and password, then sign in again.');
     }
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(`The sync server returned an error (${res.status}): ${detail || res.statusText}`);
+    }
+    return { bytes: decodeServerPayload(new Uint8Array(await res.arrayBuffer())), url: res.url };
+  }
 
-    const buf = new Uint8Array(await res.arrayBuffer());
-    if (buf.length === 0) return {} as T;
-    const decoded = decodeServerPayload(buf);
-    const text = strFromU8(decoded).trim();
-    if (!text) return {} as T;
-    return JSON.parse(text) as T;
+  private async postJson<T>(session: Session, path: string, json: unknown): Promise<T> {
+    const { bytes } = await this.post(session, path, { json });
+    return JSON.parse(strFromU8(bytes) || 'null') as T;
   }
 
   async login(serverUrl: string, username: string, password: string): Promise<SyncAuth> {
-    const cleanUrl = normalizeBaseUrl(serverUrl);
-    const res = await this.postJson<{ key?: string; endpoint?: string }>(cleanUrl, 'sync/hostKey', {
-      u: username.trim(),
-      p: password,
-    });
+    const endpoint = normalizeBaseUrl(serverUrl);
+    const res = await this.postJson<{ key?: string; endpoint?: string } | null>(
+      { endpoint, hostKey: '', sessionKey: randomSessionKey() },
+      'sync/hostKey',
+      { u: username.trim(), p: password }
+    );
 
-    if (!res.key) {
-      throw new Error('Sync server did not return a hostKey. Verify your credentials.');
+    if (!res?.key) {
+      throw new Error('The sync server did not accept this account. Check your username and password.');
     }
 
     return {
-      serverUrl: cleanUrl,
+      serverUrl: endpoint,
       hostKey: res.key,
-      endpoint: res.endpoint ? normalizeBaseUrl(res.endpoint) : cleanUrl,
+      endpoint: res.endpoint ? normalizeBaseUrl(res.endpoint) : endpoint,
       username: username.trim(),
     };
   }
 
   async sync(repo: AnkiRepository, auth: SyncAuth, options: SyncOptions = {}): Promise<SyncResult> {
-    const endpoint = normalizeBaseUrl(auth.endpoint || auth.serverUrl);
-    const sessionKey = randomSessionKey();
-    const authHeader = { hostKey: auth.hostKey, sessionKey };
-    const emit = (stage: SyncProgressEvent['stage'], message: string, percent: number) => {
-      options.onProgress?.({ stage, message, percent });
+    const session: Session = {
+      endpoint: normalizeBaseUrl(auth.endpoint || auth.serverUrl),
+      hostKey: auth.hostKey,
+      sessionKey: randomSessionKey(),
     };
+    const emit: Emit = (stage, message, percent) => options.onProgress?.({ stage, message, percent });
 
     emit('connecting', 'Connecting to sync server...', 5);
-    const metaResp = await this.postJson<SyncMetaResponse>(
-      endpoint,
-      'sync/meta',
-      { v: ANKI_SYNC_PROTOCOL_VERSION, cv: KARDO_CLIENT_VERSION },
-      authHeader
-    );
+    const metaReply = await this.post(session, 'sync/meta', {
+      json: { v: ANKI_SYNC_PROTOCOL_VERSION, cv: KARDO_CLIENT_VERSION },
+    });
+    // AnkiWeb redirects each account to its own host.
+    if (metaReply.url.endsWith('sync/meta')) session.endpoint = metaReply.url.slice(0, -'sync/meta'.length);
+    const remote = JSON.parse(strFromU8(metaReply.bytes)) as SyncMetaResponse;
 
-    if (!metaResp.cont) {
-      throw new Error(metaResp.msg || 'Sync server rejected connection.');
+    if (!remote.cont) {
+      throw new Error(remote.msg || 'The sync server refused the connection.');
     }
 
-    const localMeta = repo.getMeta();
-    emit('meta', 'Checking collection state...', 15);
-
-    // Explicit full sync or schema/empty mismatch
-    if (options.forceDirection === 'upload') {
-      return await this.performFullUpload(repo, endpoint, authHeader, options, emit);
+    if (options.forceDirection === 'upload' || (remote.empty && !options.forceDirection)) {
+      return await this.fullUpload(repo, session, options, emit);
     }
     if (options.forceDirection === 'download') {
-      return await this.performFullDownload(repo, endpoint, authHeader, options, emit);
+      return await this.fullDownload(repo, session, options, emit);
     }
 
-    if (metaResp.empty) {
-      return await this.performFullUpload(repo, endpoint, authHeader, options, emit);
+    const local = repo.getMeta();
+    if (local.mod === remote.mod) {
+      return await this.finishWithMedia(repo, session, options, emit, 'no_changes', remote.msg);
     }
-
-    if (localMeta.scm !== metaResp.scm && localMeta.usn !== 0) {
+    if (local.scm !== remote.scm) {
       return {
         status: 'conflict',
-        reason: 'Local and remote schemas diverged. Choose whether to upload this iPhone collection or download from server.',
-        localMod: localMeta.mod,
-        remoteMod: metaResp.mod,
+        reason:
+          'This device and the server hold different collections. Download replaces the cards on this device; upload replaces the ones on the server.',
+        localMod: local.mod,
+        remoteMod: remote.mod,
       };
     }
 
-    if (localMeta.usn === 0 && metaResp.usn > 0) {
-      return {
-        status: 'conflict',
-        reason: 'First sync with an existing remote collection. Choose Upload (keep local) or Download (use server).',
-        localMod: localMeta.mod,
-        remoteMod: metaResp.mod,
-      };
+    try {
+      const sane = await this.mergeChanges(repo, session, remote, emit);
+      if (!sane) {
+        return {
+          status: 'conflict',
+          reason:
+            'The two collections did not match after merging. Download replaces the cards on this device; upload replaces the ones on the server.',
+          localMod: local.mod,
+          remoteMod: remote.mod,
+        };
+      }
+    } catch (err) {
+      await this.postJson(session, 'sync/abort', {}).catch(() => {});
+      throw err;
     }
 
-    // Already in sync?
-    if (localMeta.mod === metaResp.mod && localMeta.usn === metaResp.usn) {
-      const mediaStats = options.syncMedia
-        ? await this.syncMedia(repo, endpoint, authHeader, options.mediaCallbacks, emit)
-        : { downloaded: 0, uploaded: 0 };
-      emit('done', 'Collection already up to date.', 100);
-      return {
-        status: 'success',
-        mode: 'no_changes',
-        newUsn: localMeta.usn,
-        mediaDownloaded: mediaStats.downloaded,
-        mediaUploaded: mediaStats.uploaded,
-        serverMessage: metaResp.msg,
-      };
-    }
+    return await this.finishWithMedia(repo, session, options, emit, 'incremental', remote.msg);
+  }
 
-    // Incremental 2-way sync (Anki v11)
+  private async mergeChanges(
+    repo: AnkiRepository,
+    session: Session,
+    remote: SyncMetaResponse,
+    emit: Emit
+  ): Promise<boolean> {
+    const local = repo.getMeta();
+
     emit('graves', 'Exchanging deletions...', 28);
-    const localGraves = await this.collectLocalGraves(repo);
-    const startResp = await this.postJson<{ cards?: number[]; notes?: number[]; decks?: number[] }>(
-      endpoint,
-      'sync/start',
-      { minUsn: localMeta.usn, lnewer: localMeta.mod > metaResp.mod, graves: localGraves },
-      authHeader
-    );
-    await this.applyRemoteGraves(repo, startResp);
+    const remoteGraves = await this.postJson<Partial<Graves>>(session, 'sync/start', {
+      minUsn: local.usn,
+      lnewer: local.mod > remote.mod,
+      graves: await this.collectLocalGraves(repo),
+    });
+    await repo.applySyncedGraves(remoteGraves);
 
     emit('changes', 'Merging decks and note types...', 42);
+    const pending = <T extends { usn: number }>(items: T[]) =>
+      items.filter((item) => item.usn === -1).map((item) => ({ ...item, usn: remote.usn }));
+    // The collection config is left out on purpose: sending it would overwrite Anki's own settings.
     const remoteChanges = await this.postJson<{
-      models?: unknown[];
-      decks?: [unknown[], unknown[]];
-      tags?: string[];
-      conf?: Record<string, unknown>;
-    }>(
-      endpoint,
-      'sync/applyChanges',
-      {
-        kw: {
-          models: repo.getNoteTypes().filter((m) => m.usn === -1),
-          decks: [
-            repo.getDecks().filter((d) => d.usn === -1),
-            repo.getDeckConfigs().filter((c) => c.usn === -1),
-          ],
-          tags: [],
-          conf: localMeta.conf,
-        },
+      models?: NoteType[];
+      decks?: [AnkiDeck[], DeckConfig[]];
+      conf?: Partial<CollectionMeta['conf']>;
+      crt?: number;
+    }>(session, 'sync/applyChanges', {
+      changes: {
+        models: pending(repo.getNoteTypes()),
+        decks: [pending(repo.getDecks()), pending(repo.getDeckConfigs())],
+        tags: [],
       },
-      authHeader
-    );
-    await this.applyRemoteSchemaChanges(repo, remoteChanges);
+    });
+    await repo.applySyncedObjects({
+      models: remoteChanges.models,
+      decks: remoteChanges.decks?.[0],
+      dconf: remoteChanges.decks?.[1],
+      conf: remoteChanges.conf,
+      crt: remoteChanges.crt,
+    });
 
-    // Pull remote chunks
     emit('chunks', 'Downloading card & review updates...', 58);
-    let donePulling = false;
-    while (!donePulling) {
-      const chunk = await this.postJson<{
-        done?: boolean;
-        revlog?: unknown[][];
-        cards?: unknown[][];
-        notes?: unknown[][];
-      }>(endpoint, 'sync/chunk', {}, authHeader);
+    for (let done = false; !done; ) {
+      const chunk = await this.postJson<Chunk>(session, 'sync/chunk', {});
       await this.applyRemoteChunk(repo, chunk);
-      donePulling = Boolean(chunk.done);
+      done = chunk.done;
     }
 
-    // Push local dirty chunk
     emit('chunks', 'Uploading local study progress...', 72);
-    const localChunk = await this.buildLocalChunk(repo);
-    await this.postJson(endpoint, 'sync/applyChunk', { chunk: localChunk }, authHeader);
-
-    // Sanity check + finish
-    emit('sanity', 'Verifying collection integrity...', 84);
-    const counts = await this.computeSanityCounts(repo);
-    const sanityResp = await this.postJson<{ status?: string }>(
-      endpoint,
-      'sync/sanityCheck2',
-      { client: counts },
-      authHeader
-    );
-    if (sanityResp.status && sanityResp.status !== 'ok') {
-      return {
-        status: 'conflict',
-        reason: 'Sanity check detected a count mismatch. Run a one-way Upload or Download to resynchronize cleanly.',
-        localMod: localMeta.mod,
-        remoteMod: metaResp.mod,
-      };
+    for (const chunk of await this.buildLocalChunks(repo, remote.usn)) {
+      await this.postJson(session, 'sync/applyChunk', { chunk });
     }
+
+    emit('sanity', 'Verifying collection integrity...', 84);
+    const sanity = await this.postJson<{ status?: string }>(session, 'sync/sanityCheck2', {
+      client: await this.computeSanityCounts(repo),
+    });
+    if (sanity.status !== 'ok') return false;
 
     emit('finishing', 'Finalizing sync...', 90);
-    const newUsn = metaResp.usn + 1;
-    await this.postJson(endpoint, 'sync/finish', {}, authHeader);
-    await this.markAllClean(repo, newUsn, metaResp.mod || Date.now());
+    const serverMod = await this.postJson<number>(session, 'sync/finish', {});
+    await repo.markSynced(remote.usn, remote.usn + 1, serverMod);
+    return true;
+  }
 
-    const mediaStats = options.syncMedia
-      ? await this.syncMedia(repo, endpoint, authHeader, options.mediaCallbacks, emit)
-      : { downloaded: 0, uploaded: 0 };
-
+  private async finishWithMedia(
+    repo: AnkiRepository,
+    session: Session,
+    options: SyncOptions,
+    emit: Emit,
+    mode: 'incremental' | 'full_upload' | 'full_download' | 'no_changes',
+    serverMessage?: string
+  ): Promise<SyncResult> {
+    const media: MediaResult =
+      options.syncMedia && options.mediaCallbacks
+        ? await this.syncMedia(repo, session, options.mediaCallbacks, emit)
+        : { downloaded: 0, uploaded: 0 };
     emit('done', 'Sync complete.', 100);
     return {
       status: 'success',
-      mode: 'incremental',
-      newUsn,
-      mediaDownloaded: mediaStats.downloaded,
-      mediaUploaded: mediaStats.uploaded,
-      serverMessage: metaResp.msg,
+      mode,
+      newUsn: repo.getMeta().usn,
+      mediaDownloaded: media.downloaded,
+      mediaUploaded: media.uploaded,
+      mediaError: media.error,
+      serverMessage,
     };
   }
 
-  private async performFullUpload(
-    repo: AnkiRepository,
-    endpoint: string,
-    authHeader: { hostKey: string; sessionKey: string },
-    options: SyncOptions,
-    emit: (stage: SyncProgressEvent['stage'], msg: string, pct: number) => void
-  ): Promise<SyncResult> {
-    emit('backup', 'Creating local safety backup...', 22);
-    if (options.onBackupBeforeFullSync) {
-      const backup = await exportApkgBuffer(repo, { includeScheduling: true, mediaCallbacks: options.mediaCallbacks });
-      await options.onBackupBeforeFullSync(backup);
-    }
+  private async backUp(repo: AnkiRepository, options: SyncOptions, emit: Emit): Promise<void> {
+    if (!options.onBackupBeforeFullSync) return;
+    emit('backup', 'Creating local safety backup...', 20);
+    await options.onBackupBeforeFullSync(
+      await exportApkgBuffer(repo, { includeScheduling: true, mediaCallbacks: options.mediaCallbacks })
+    );
+  }
 
+  private async fullUpload(
+    repo: AnkiRepository,
+    session: Session,
+    options: SyncOptions,
+    emit: Emit
+  ): Promise<SyncResult> {
+    await this.backUp(repo, options, emit);
     emit('full_upload', 'Uploading full collection...', 55);
-    const dbBytes = await repo.db.serialize();
-    const res = await this.fetchFn(`${normalizeBaseUrl(endpoint)}sync/upload`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/octet-stream',
-        'anki-sync': JSON.stringify({
-          v: ANKI_SYNC_PROTOCOL_VERSION,
-          k: authHeader.hostKey,
-          c: 0,
-          s: authHeader.sessionKey,
-        }),
-      },
-      body: dbBytes as unknown as BodyInit,
-    });
+    const { bytes } = await this.post(session, 'sync/upload', { raw: await serializeForFullUpload(repo) });
+    // Rejections also arrive with status 200.
+    const reply = strFromU8(bytes);
+    if (reply !== 'OK') throw new Error(`The sync server rejected the upload: ${reply}`);
 
-    if (!res.ok) {
-      throw new Error(`Full upload failed (${res.status}): ${await res.text().catch(() => res.statusText)}`);
-    }
-
-    await this.markAllClean(repo, repo.getMeta().usn + 1, Date.now());
-    const mediaStats = options.syncMedia
-      ? await this.syncMedia(repo, endpoint, authHeader, options.mediaCallbacks, emit)
-      : { downloaded: 0, uploaded: 0 };
-
-    emit('done', 'Full upload complete.', 100);
-    return {
-      status: 'success',
-      mode: 'full_upload',
-      newUsn: repo.getMeta().usn,
-      mediaDownloaded: mediaStats.downloaded,
-      mediaUploaded: mediaStats.uploaded,
-    };
+    await repo.markSynced(0, 0, repo.getMeta().mod);
+    return await this.finishWithMedia(repo, session, options, emit, 'full_upload');
   }
 
-  private async performFullDownload(
+  private async fullDownload(
     repo: AnkiRepository,
-    endpoint: string,
-    authHeader: { hostKey: string; sessionKey: string },
+    session: Session,
     options: SyncOptions,
-    emit: (stage: SyncProgressEvent['stage'], msg: string, pct: number) => void
+    emit: Emit
   ): Promise<SyncResult> {
-    emit('backup', 'Creating local safety backup before download...', 20);
-    if (options.onBackupBeforeFullSync) {
-      const backup = await exportApkgBuffer(repo, { includeScheduling: true, mediaCallbacks: options.mediaCallbacks });
-      await options.onBackupBeforeFullSync(backup);
-    }
-
+    await this.backUp(repo, options, emit);
     emit('full_download', 'Downloading remote collection...', 50);
-    const res = await this.fetchFn(`${normalizeBaseUrl(endpoint)}sync/download`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/octet-stream',
-        'anki-sync': JSON.stringify({
-          v: ANKI_SYNC_PROTOCOL_VERSION,
-          k: authHeader.hostKey,
-          c: 0,
-          s: authHeader.sessionKey,
-        }),
-      },
-      body: new Uint8Array(),
-    });
-
-    if (!res.ok) {
-      throw new Error(`Full download failed (${res.status}): ${await res.text().catch(() => res.statusText)}`);
-    }
-
-    const rawBytes = new Uint8Array(await res.arrayBuffer());
-    const sqliteBytes = decodeServerPayload(rawBytes);
-
-    // Wrap raw SQLite into an in-memory zip and import cleanly with full scheduling preserved
-    const wrappedZip = zipSync({ 'collection.anki21': sqliteBytes, media: strToU8('{}') });
-    await repo.db.withTransaction(async () => {
-      await repo.db.run('DELETE FROM cards');
-      await repo.db.run('DELETE FROM notes');
-      await repo.db.run('DELETE FROM revlog');
-      await repo.db.run('DELETE FROM graves');
-    });
-    await importApkgBuffer(repo, wrappedZip, {
-      preserveScheduling: true,
-      mediaCallbacks: options.mediaCallbacks,
-    });
-
-    const mediaStats = options.syncMedia
-      ? await this.syncMedia(repo, endpoint, authHeader, options.mediaCallbacks, emit)
-      : { downloaded: 0, uploaded: 0 };
-
-    emit('done', 'Full download complete.', 100);
-    return {
-      status: 'success',
-      mode: 'full_download',
-      newUsn: repo.getMeta().usn,
-      mediaDownloaded: mediaStats.downloaded,
-      mediaUploaded: mediaStats.uploaded,
-    };
+    const { bytes } = await this.post(session, 'sync/download', { json: {} });
+    await replaceCollection(repo, bytes);
+    return await this.finishWithMedia(repo, session, options, emit, 'full_download');
   }
 
+  /** A media problem never undoes a finished card sync, so it is reported rather than thrown. */
   private async syncMedia(
     repo: AnkiRepository,
-    endpoint: string,
-    authHeader: { hostKey: string; sessionKey: string },
-    mediaCallbacks: MediaStoreCallbacks | undefined,
-    emit: (stage: SyncProgressEvent['stage'], msg: string, pct: number) => void
-  ): Promise<{ downloaded: number; uploaded: number }> {
-    if (!mediaCallbacks) return { downloaded: 0, uploaded: 0 };
+    session: Session,
+    media: MediaStoreCallbacks,
+    emit: Emit
+  ): Promise<MediaResult> {
     emit('media', 'Syncing audio & images...', 94);
-
-    let downloaded = 0;
-    const uploaded = 0;
+    const result: MediaResult = { downloaded: 0, uploaded: 0 };
+    const call = async <T>(path: string, payload: { json: unknown } | { raw: Uint8Array }): Promise<T> => {
+      const reply = JSON.parse(strFromU8((await this.post(session, path, payload)).bytes)) as { data: T; err: string };
+      if (reply.err) throw new Error(reply.err);
+      return reply.data;
+    };
 
     try {
-      const beginRes = await this.postJson<{ sk?: string; usn?: number }>(
-        endpoint,
-        'msync/begin',
-        { v: KARDO_CLIENT_VERSION },
-        authHeader
-      );
-      if (!beginRes.sk) return { downloaded: 0, uploaded: 0 };
+      const known = new Set<string>(JSON.parse((await repo.getKv('media_known')) ?? '[]') as string[]);
+      let lastUsn = Number((await repo.getKv('media_usn')) ?? '0');
+      const saveState = async () => {
+        await repo.setKv('media_usn', String(lastUsn));
+        await repo.setKv('media_known', JSON.stringify([...known]));
+      };
 
-      const lastMediaUsn = Number((await repo.getKv('media_usn')) ?? '0');
-      const changes = await this.postJson<[string, number, string | null][]>(
-        endpoint,
-        'msync/mediaChanges',
-        { lastUsn: lastMediaUsn },
-        { hostKey: authHeader.hostKey, sessionKey: beginRes.sk }
-      );
+      await call('msync/begin', { json: { v: KARDO_CLIENT_VERSION } });
 
-      const toDownload = Array.isArray(changes)
-        ? changes.filter((c) => c[2] !== null).map((c) => c[0])
-        : [];
+      for (;;) {
+        const changes = await call<[string, number, string][]>('msync/mediaChanges', { json: { lastUsn } });
+        if (changes.length === 0) break;
 
-      if (toDownload.length > 0) {
-        const res = await this.fetchFn(`${normalizeBaseUrl(endpoint)}msync/downloadFiles`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'anki-sync': JSON.stringify({
-              v: ANKI_SYNC_PROTOCOL_VERSION,
-              k: authHeader.hostKey,
-              c: 1,
-              s: beginRes.sk,
-            }),
-          },
-          body: gzipSync(strToU8(JSON.stringify({ files: toDownload }))) as unknown as BodyInit,
-        });
-
-        if (res.ok) {
-          const zipBytes = new Uint8Array(await res.arrayBuffer());
-          const unzipped = unzipSync(zipBytes);
-          const metaEntry = unzipped['_meta'];
-          const metaMap: Record<string, string> = metaEntry ? JSON.parse(strFromU8(metaEntry)) : {};
-          for (const [k, fname] of Object.entries(metaMap)) {
-            if (unzipped[k]) {
-              await mediaCallbacks.saveMediaFile(fname, unzipped[k]);
-              downloaded++;
-            }
+        const wanted: string[] = [];
+        for (const [name, , sha1] of changes) {
+          known.add(name);
+          if (!sha1) continue;
+          const local = await media.readMediaFile?.(name);
+          if (!local || sha1Hex(local) !== sha1) wanted.push(name);
+        }
+        // The server may return fewer files than requested.
+        while (wanted.length > 0) {
+          const files = wanted.slice(0, MEDIA_BATCH_FILES);
+          const zip = unzipSync((await this.post(session, 'msync/downloadFiles', { json: { files } })).bytes);
+          const names = Object.entries(JSON.parse(strFromU8(zip['_meta'])) as Record<string, string>);
+          if (names.length === 0) break;
+          for (const [entry, name] of names) {
+            await media.saveMediaFile(name, zip[entry]);
+            wanted.splice(wanted.indexOf(name), 1);
+            result.downloaded++;
           }
         }
+        lastUsn = changes[changes.length - 1][1];
+        await saveState();
       }
 
-      if (typeof beginRes.usn === 'number') {
-        await repo.setKv('media_usn', String(beginRes.usn));
+      const queue = ((await media.listMediaFiles?.()) ?? []).filter((name) => !known.has(name));
+      while (queue.length > 0) {
+        const zip: Record<string, Uint8Array> = {};
+        const entries: [string, string][] = [];
+        let size = 0;
+        while (queue.length > 0 && entries.length < MEDIA_BATCH_FILES && size < MEDIA_BATCH_BYTES) {
+          const name = queue.shift()!;
+          const data = await media.readMediaFile?.(name);
+          if (!data || data.length === 0) continue;
+          zip[String(entries.length)] = data;
+          entries.push([name, String(entries.length)]);
+          size += data.length;
+        }
+        if (entries.length === 0) break;
+        zip['_meta'] = strToU8(JSON.stringify(entries));
+        const [processed, serverUsn] = await call<[number, number]>('msync/uploadChanges', { raw: zipSync(zip) });
+        for (const [name] of entries.slice(0, processed)) known.add(name);
+        result.uploaded += processed;
+        // Otherwise another device uploaded meanwhile, and the next sync has to fetch those files.
+        if (lastUsn + processed === serverUsn) lastUsn = serverUsn;
+        await saveState();
+        if (processed < entries.length) break;
       }
-    } catch {
-      // Media sync errors are non-fatal to card study progress
+    } catch (err) {
+      result.error = err instanceof Error ? err.message : String(err);
     }
-
-    return { downloaded, uploaded };
+    return result;
   }
 
-  private async collectLocalGraves(repo: AnkiRepository): Promise<{ cards: number[]; notes: number[]; decks: number[] }> {
+  private async collectLocalGraves(repo: AnkiRepository): Promise<Graves> {
     const rows = await repo.db.getAll<{ oid: number; type: number }>('SELECT oid, type FROM graves WHERE usn = -1');
-    const cards: number[] = [];
-    const notes: number[] = [];
-    const decks: number[] = [];
-    for (const r of rows) {
-      if (Number(r.type) === 0) cards.push(Number(r.oid));
-      else if (Number(r.type) === 1) notes.push(Number(r.oid));
-      else if (Number(r.type) === 2) decks.push(Number(r.oid));
-    }
-    return { cards, notes, decks };
+    const ofType = (type: number) => rows.filter((r) => Number(r.type) === type).map((r) => Number(r.oid));
+    return { cards: ofType(0), notes: ofType(1), decks: ofType(2) };
   }
 
-  private async applyRemoteGraves(
-    repo: AnkiRepository,
-    graves: { cards?: number[]; notes?: number[]; decks?: number[] }
-  ): Promise<void> {
-    await repo.db.withTransaction(async () => {
-      for (const cid of graves.cards ?? []) {
-        await repo.db.run('DELETE FROM cards WHERE id = ?', [cid]);
-      }
-      for (const nid of graves.notes ?? []) {
-        await repo.db.run('DELETE FROM notes WHERE id = ?', [nid]);
-      }
-    });
-  }
+  private async applyRemoteChunk(repo: AnkiRepository, chunk: Chunk): Promise<void> {
+    const keepLocal = async (table: 'notes' | 'cards', id: number, remoteMod: number) => {
+      const row = await repo.db.getFirst<{ mod: number; usn: number }>(`SELECT mod, usn FROM ${table} WHERE id = ?`, [id]);
+      return row !== null && Number(row.usn) === -1 && Number(row.mod) >= remoteMod;
+    };
 
-  private async applyRemoteSchemaChanges(
-    repo: AnkiRepository,
-    changes: { models?: unknown[]; decks?: [unknown[], unknown[]] }
-  ): Promise<void> {
-    if (Array.isArray(changes.models)) {
-      for (const m of changes.models) {
-        if (m && typeof m === 'object' && 'id' in m) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          await repo.upsertNoteType(m as any);
-        }
-      }
-    }
-    if (Array.isArray(changes.decks?.[0])) {
-      for (const d of changes.decks[0]) {
-        if (d && typeof d === 'object' && 'name' in d) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          await repo.ensureDeck(String((d as any).name));
-        }
-      }
-    }
-  }
-
-  private async applyRemoteChunk(
-    repo: AnkiRepository,
-    chunk: { revlog?: unknown[][]; cards?: unknown[][]; notes?: unknown[][] }
-  ): Promise<void> {
     await repo.db.withTransaction(async () => {
       for (const n of chunk.notes ?? []) {
+        if (await keepLocal('notes', Number(n[0]), Number(n[3]))) continue;
+        // Servers leave the sort field and checksum for the client to work out.
+        const fields = String(n[6]).split(FIELD_SEPARATOR);
+        const sortField = stripHtml(fields[repo.getNoteType(Number(n[2]))?.sortf ?? 0] ?? '');
         await repo.db.run(
           `INSERT OR REPLACE INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          n.slice(0, 11).map((v) => (v == null ? '' : (v as string | number)))
+          [...n.slice(0, 7), sortField, computeFieldChecksum(sortField), n[9], n[10]]
         );
       }
       for (const c of chunk.cards ?? []) {
+        if (await keepLocal('cards', Number(c[0]), Number(c[4]))) continue;
         await repo.db.run(
           `INSERT OR REPLACE INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          c.slice(0, 18).map((v) => (v == null ? 0 : (v as string | number)))
+          c.slice(0, 18)
         );
       }
       for (const r of chunk.revlog ?? []) {
         await repo.db.run(
-          `INSERT OR REPLACE INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type)
+          `INSERT OR IGNORE INTO revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          r.slice(0, 9).map((v) => Number(v ?? 0))
+          r.slice(0, 9)
         );
       }
     });
   }
 
-  private async buildLocalChunk(repo: AnkiRepository): Promise<{
-    done: boolean;
-    notes: unknown[][];
-    cards: unknown[][];
-    revlog: unknown[][];
-  }> {
-    const notes = await repo.db.getAll<Record<string, unknown>>('SELECT * FROM notes WHERE usn = -1');
-    const cards = await repo.db.getAll<Record<string, unknown>>('SELECT * FROM cards WHERE usn = -1');
-    const revlog = await repo.db.getAll<Record<string, unknown>>('SELECT * FROM revlog WHERE usn = -1');
+  private async buildLocalChunks(repo: AnkiRepository, serverUsn: number): Promise<Chunk[]> {
+    const pending = (table: string) =>
+      repo.db.getAll<Record<string, string | number>>(`SELECT * FROM ${table} WHERE usn = -1`);
+    const rows = [
+      ...(await pending('revlog')).map((r) => ({
+        kind: 'revlog' as const,
+        row: [r.id, r.cid, serverUsn, r.ease, r.ivl, r.lastIvl, r.factor, r.time, r.type],
+      })),
+      ...(await pending('cards')).map((c) => ({
+        kind: 'cards' as const,
+        row: [
+          c.id, c.nid, c.did, c.ord, c.mod, serverUsn, c.type, c.queue, c.due, c.ivl, c.factor, c.reps, c.lapses, c.left,
+          c.odue, c.odid, c.flags, c.data,
+        ],
+      })),
+      ...(await pending('notes')).map((n) => ({
+        kind: 'notes' as const,
+        row: [n.id, n.guid, n.mid, n.mod, serverUsn, n.tags, n.flds, '', '', n.flags, n.data],
+      })),
+    ];
 
-    return {
-      done: true,
-      notes: notes.map((n) => [n.id, n.guid, n.mid, n.mod, n.usn, n.tags, n.flds, n.sfld, n.csum, n.flags, n.data]),
-      cards: cards.map((c) => [
-        c.id, c.nid, c.did, c.ord, c.mod, c.usn, c.type, c.queue, c.due, c.ivl, c.factor, c.reps, c.lapses, c.left,
-        c.odue, c.odid, c.flags, c.data,
-      ]),
-      revlog: revlog.map((r) => [r.id, r.cid, r.usn, r.ease, r.ivl, r.lastIvl, r.factor, r.time, r.type]),
-    };
+    const chunks: Chunk[] = [];
+    do {
+      const chunk: Required<Chunk> = { done: false, revlog: [], cards: [], notes: [] };
+      for (const { kind, row } of rows.splice(0, CHUNK_SIZE)) chunk[kind].push(row);
+      chunk.done = rows.length === 0;
+      chunks.push(chunk);
+    } while (rows.length > 0);
+    return chunks;
   }
 
-  private async computeSanityCounts(repo: AnkiRepository): Promise<[number[], number, number, number, number, number]> {
-    const cardCnt = Number((await repo.db.getFirst<{ c: number }>('SELECT COUNT(*) as c FROM cards'))?.c ?? 0);
-    const noteCnt = Number((await repo.db.getFirst<{ c: number }>('SELECT COUNT(*) as c FROM notes'))?.c ?? 0);
-    const revCnt = Number((await repo.db.getFirst<{ c: number }>('SELECT COUNT(*) as c FROM revlog'))?.c ?? 0);
-    const decksCnt = repo.getDecks().length;
-    const modelsCnt = repo.getNoteTypes().length;
-    return [[0, 0, 0], cardCnt, noteCnt, revCnt, decksCnt, modelsCnt];
-  }
-
-  private async markAllClean(repo: AnkiRepository, newUsn: number, modMs: number): Promise<void> {
-    await repo.db.withTransaction(async () => {
-      await repo.db.run('UPDATE notes SET usn = ? WHERE usn = -1', [newUsn]);
-      await repo.db.run('UPDATE cards SET usn = ? WHERE usn = -1', [newUsn]);
-      await repo.db.run('UPDATE revlog SET usn = ? WHERE usn = -1', [newUsn]);
-      await repo.db.run('DELETE FROM graves WHERE usn = -1');
-      await repo.db.run('UPDATE col SET usn = ?, ls = ?, mod = ? WHERE id = 1', [newUsn, Date.now(), modMs]);
-    });
-    await repo.reloadMeta();
+  private async computeSanityCounts(repo: AnkiRepository): Promise<unknown[]> {
+    const count = async (table: string) =>
+      Number((await repo.db.getFirst<{ c: number }>(`SELECT COUNT(*) as c FROM ${table}`))?.c ?? 0);
+    return [
+      [0, 0, 0], // due counts and deletions are ignored by the server
+      await count('cards'),
+      await count('notes'),
+      await count('revlog'),
+      0,
+      repo.getNoteTypes().length,
+      repo.getDecks().length,
+      repo.getDeckConfigs().length,
+    ];
   }
 }

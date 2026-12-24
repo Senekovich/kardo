@@ -1,10 +1,12 @@
-const CACHE_NAME = 'kardo-pwa-v1';
+// scripts/prepare-pwa.mjs fills these in, so one visit is enough to work offline.
+const CACHE_NAME = 'kardo-pwa-dev';
+const BUILD_FILES = [];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
-      cache.addAll(['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png']).catch(() => {})
+      cache.addAll(['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', ...BUILD_FILES])
     )
   );
 });
@@ -41,10 +43,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static JS/CSS/font/image assets (same-origin + KaTeX CDN): cache-first with background refresh
+  // Static JS/CSS/font/image assets: cache-first with background refresh
   const isSameOrigin = url.origin === self.location.origin;
-  const isKatexCdn = url.hostname === 'cdn.jsdelivr.net' && url.pathname.includes('/katex@');
-  if (!isSameOrigin && !isKatexCdn) return;
+  if (!isSameOrigin) return;
 
   event.respondWith(
     caches.match(request).then((cached) => {

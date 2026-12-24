@@ -106,6 +106,7 @@ export interface AnkiDeck {
   dyn: 0 | 1; // 1 = filtered deck
   terms?: [string, number, number][]; // filtered deck search terms
   resched?: boolean;
+  separate?: boolean; // required by Anki's filtered deck format
   newToday: [number, number]; // [dayIndex, count]
   revToday: [number, number];
   lrnToday: [number, number];
@@ -130,7 +131,8 @@ export interface FsrsCardData {
   s?: number; // stability
   d?: number; // difficulty
   dr?: number; // desired retention at last review
-  l?: number; // last review timestamp (ms)
+  lrt?: number; // last review timestamp (s), as written by Anki
+  l?: number; // last review timestamp (ms), written by Kardo 1.0.0
   decay?: number;
 }
 
@@ -196,6 +198,8 @@ export interface CollectionMeta {
     sortBackwards: boolean;
     addToCur: boolean;
     rollover: number; // hour of day for new day (default 4)
+    schedVer: number;
+    sched2021: boolean;
   };
 }
 

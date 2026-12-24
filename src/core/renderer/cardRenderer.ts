@@ -1,5 +1,7 @@
+import katex from 'katex';
 import { stripHtml } from '../database/repository';
 import type { AnkiCard, AnkiDeck, AnkiNote, NoteType } from '../types';
+import { KATEX_CSS } from './katexCss.generated';
 
 export interface RenderCardInput {
   card: AnkiCard;
@@ -18,6 +20,8 @@ export interface RenderedCardResult {
   html: string;
   bodyHtml: string;
   soundFiles: string[];
+  /** Leaves out clips that already played with the question. */
+  autoplayFiles: string[];
   hasTypeInput: boolean;
   expectedTypeAnswer: string | null;
 }
@@ -37,13 +41,13 @@ export function extractSoundFiles(html: string): string[] {
 
 export function renderFurigana(text: string, mode: 'furigana' | 'kana' | 'kanji'): string {
   // 1. Kanji-anchored furigana (handles inline Japanese without spaces: 日本語[にほんご]を勉強[べんきょう]する)
-  let out = text.replace(/([\u4e00-\u9faf\u3400-\u4dbf々ヶ]+)\[([^\]]+?)\]/g, (_m, base, reading) => {
+  let out = text.replace(/([\u4e00-\u9faf\u3400-\u4dbf々ヶ]+)\[(?!sound:)([^\]]+?)\]/g, (_m, base, reading) => {
     if (mode === 'kana') return reading;
     if (mode === 'kanji') return base;
     return `<ruby>${base}<rt>${reading}</rt></ruby>`;
   });
   // 2. General space/punctuation-delimited furigana (e.g. "word[reading]")
-  out = out.replace(/(^|[\s>、。,.!?「」『』()（）])([^\s<>\[\]]+?)\[([^\]]+?)\]/g, (_m, lead, base, reading) => {
+  out = out.replace(/(^|[\s>、。,.!?「」『』()（）])([^\s<>\[\]]+?)\[(?!sound:)([^\]]+?)\]/g, (_m, lead, base, reading) => {
     if (mode === 'kana') return `${lead}${reading}`;
     if (mode === 'kanji') return `${lead}${base}`;
     return `${lead}<ruby>${base}<rt>${reading}</rt></ruby>`;
@@ -65,6 +69,32 @@ export function renderCloze(text: string, activeOrdinal: number, side: 'front' |
     }
     return `<span class="cloze cloze-answer">${answer}</span>`;
   });
+}
+
+function clozeAnswers(text: string, activeOrdinal: number): string {
+  return Array.from(text.matchAll(/\{\{c(\d+)::([\s\S]*?)(?:::[\s\S]*?)?\}\}/gi))
+    .filter((m) => parseInt(m[1], 10) === activeOrdinal + 1)
+    .map((m) => m[2])
+    .join(', ');
+}
+
+const MATH_PATTERNS: { regex: RegExp; displayMode: boolean }[] = [
+  { regex: /\[latex\]([\s\S]+?)\[\/latex\]/gi, displayMode: true },
+  { regex: /\[\$\$\]([\s\S]+?)\[\/\$\$\]/g, displayMode: true },
+  { regex: /\[\$\]([\s\S]+?)\[\/\$\]/g, displayMode: false },
+  { regex: /\\\[([\s\S]+?)\\\]/g, displayMode: true },
+  { regex: /\$\$([\s\S]+?)\$\$/g, displayMode: true },
+  { regex: /\\\(([\s\S]+?)\\\)/g, displayMode: false },
+];
+
+function renderMath(html: string): string {
+  return MATH_PATTERNS.reduce(
+    (out, { regex, displayMode }) =>
+      out.replace(regex, (_m, tex: string) =>
+        katex.renderToString(stripHtml(tex).replace(/^\$+|\$+$/g, ''), { displayMode, throwOnError: false })
+      ),
+    html
+  );
 }
 
 export function computeTypeDiffHtml(typed: string, expected: string): string {
@@ -171,7 +201,7 @@ function resolveConditionals(template: string, fields: Record<string, string>): 
     out = out.replace(condRegex, (_m, op: string, rawKey: string, inner: string) => {
       const key = rawKey.trim();
       const val = fields[key] ?? '';
-      const hasVal = stripHtml(val).length > 0 || /<(img|audio|video|svg)/i.test(val) || SOUND_REGEX.test(val);
+      const hasVal = stripHtml(val).length > 0 || /<(img|audio|video|svg)|\[sound:/i.test(val);
       if (op === '#') return hasVal ? inner : '';
       return !hasVal ? inner : '';
     });
@@ -192,25 +222,24 @@ export function renderCard(input: RenderCardInput): RenderedCardResult {
       html: wrapHtmlDocument('<p>Empty card template</p>', noteType.css, input),
       bodyHtml: '<p>Empty card template</p>',
       soundFiles: [],
+      autoplayFiles: [],
       hasTypeInput: false,
       expectedTypeAnswer: null,
     };
   }
 
   let hasTypeInput = false;
+  let hintCount = 0;
   let expectedTypeAnswer: string | null = null;
 
   const renderTemplatePass = (rawTemplate: string, passSide: 'front' | 'back', frontSideHtml?: string): string => {
     let html = resolveConditionals(rawTemplate, fields);
 
-    if (typeof frontSideHtml === 'string') {
-      html = html.replace(/\{\{FrontSide\}\}/g, frontSideHtml);
-    }
-
     // Replace {{filter1:filter2:FieldName}} and {{FieldName}}
     html = html.replace(/\{\{([^{}]+)\}\}/g, (_m, tokenRaw: string) => {
       const token = tokenRaw.trim();
       if (token.startsWith('#') || token.startsWith('^') || token.startsWith('/')) return '';
+      if (token === 'FrontSide') return frontSideHtml ?? '';
 
       const parts = token.split(':');
       const fieldName = parts[parts.length - 1].trim();
@@ -232,23 +261,24 @@ export function renderCard(input: RenderCardInput): RenderedCardResult {
           value = renderFurigana(value, 'kanji');
         } else if (filter === 'hint') {
           if (stripHtml(value).length > 0) {
-            const hintId = `hint_${Math.random().toString(36).slice(2, 8)}`;
+            const hintId = `hint_${hintCount++}`;
             value = `<div class="kardo-hint-wrap"><button class="kardo-hint-btn" onclick="this.style.display='none';document.getElementById('${hintId}').style.display='block'">Show ${escapeHtml(fieldName)}</button><div id="${hintId}" class="kardo-hint-body" style="display:none">${value}</div></div>`;
           }
         } else if (filter === 'type') {
           hasTypeInput = true;
-          expectedTypeAnswer = stripHtml(value).trim();
+          const expected = filters.includes('cloze') ? clozeAnswers(fields[fieldName] ?? '', card.ord) : value;
+          expectedTypeAnswer = stripHtml(expected).trim();
           if (passSide === 'front') {
             value = `<div class="kardo-type-box"><input id="typeans" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Type your answer..." value="${escapeHtml(input.typedAnswer ?? '')}" oninput="window.__kardoPost({type:'typeInput',value:this.value})" onkeydown="if(event.key==='Enter'){window.__kardoPost({type:'submitAnswer'})}" /></div>`;
           } else {
-            value = computeTypeDiffHtml(input.typedAnswer ?? '', value);
+            value = computeTypeDiffHtml(input.typedAnswer ?? '', expected);
           }
         }
       }
 
       // Auto-convert Japanese inline furigana bracket syntax if no explicit kana/kanji filter stripped it
       if (!filters.includes('kana') && !filters.includes('kanji') && !filters.includes('type')) {
-        if (/[\u3040-\u30ff\u4e00-\u9faf]\[[^\]]+\]/.test(value)) {
+        if (/[\u3040-\u30ff\u4e00-\u9faf]\[(?!sound:)[^\]]+\]/.test(value)) {
           value = renderFurigana(value, 'furigana');
         }
       }
@@ -264,13 +294,17 @@ export function renderCard(input: RenderCardInput): RenderedCardResult {
 
   // Extract sound clips from active side
   const soundFiles = extractSoundFiles(bodyHtml);
+  const questionFiles = side === 'back' ? extractSoundFiles(frontHtml) : [];
+  const autoplayFiles = soundFiles.filter((file) => !questionFiles.includes(file));
 
   // Replace [sound:...] tags with native-wired tactile audio pills
   bodyHtml = bodyHtml.replace(SOUND_REGEX, (_m, fileRaw: string) => {
     const file = fileRaw.trim();
     const safeFile = escapeHtml(file);
-    return `<button type="button" class="kardo-audio-pill" onclick="window.__kardoPost({type:'playAudio',file:'${safeFile.replace(/'/g, "\\'")}'})"><span class="kardo-audio-icon">▶</span><span class="kardo-audio-label">${safeFile}</span></button>`;
+    return `<button type="button" class="kardo-audio-pill" onclick="window.__kardoPost({type:'playAudio',file:'${safeFile.replace(/'/g, "\\'")}'})"><svg class="kardo-audio-icon" width="12" height="14" viewBox="0 0 12 14" aria-hidden="true"><path fill="currentColor" d="M1 1.6v10.8a.8.8 0 0 0 1.2.7l9-5.4a.8.8 0 0 0 0-1.4l-9-5.4A.8.8 0 0 0 1 1.6z"/></svg><span class="kardo-audio-label">${safeFile}</span></button>`;
   });
+
+  bodyHtml = renderMath(bodyHtml);
 
   // Rewrite relative media src attributes if resolver provided
   if (input.resolveMediaUri) {
@@ -288,6 +322,7 @@ export function renderCard(input: RenderCardInput): RenderedCardResult {
     html: wrapHtmlDocument(bodyHtml, noteType.css, input),
     bodyHtml,
     soundFiles,
+    autoplayFiles,
     hasTypeInput,
     expectedTypeAnswer,
   };
@@ -304,30 +339,15 @@ function wrapHtmlDocument(bodyHtml: string, cardCss: string, input: RenderCardIn
   const surface = isOled ? '#121214' : isDark ? '#1E2025' : '#F1ECE3';
   const border = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(24,24,27,0.12)';
 
-  const hasMath = /\\\(|\\\[|\$\$|\[latex\]/i.test(bodyHtml);
-
-  const mathScripts = hasMath
-    ? `
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
-      onload="renderMathInElement(document.getElementById('kardo-card'), {
-        delimiters: [
-          {left: '\\\\[', right: '\\\\]', display: true},
-          {left: '$$', right: '$$', display: true},
-          {left: '\\\\(', right: '\\\\)', display: false}
-        ],
-        throwOnError: false
-      });"></script>`
-    : '';
+  const mathCss = bodyHtml.includes('class="katex') ? KATEX_CSS : '';
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0" />
-  ${mathScripts}
   <style>
+    ${mathCss}
     :root {
       color-scheme: ${isDark ? 'dark' : 'light'};
       --bg: ${bg};
@@ -347,6 +367,7 @@ function wrapHtmlDocument(bodyHtml: string, cardCss: string, input: RenderCardIn
     }
     body {
       min-height: 100vh;
+      touch-action: manipulation;
       padding: 32px clamp(16px, 6vw, 36px);
       line-height: 1.62;
       text-align: center;
@@ -436,7 +457,7 @@ function wrapHtmlDocument(bodyHtml: string, cardCss: string, input: RenderCardIn
       font-weight: 600;
       cursor: pointer;
     }
-    .kardo-audio-icon { color: #2563EB; }
+    .kardo-audio-icon { color: ${isDark ? '#93C5FD' : '#1D4ED8'}; }
     .kardo-hint-wrap { margin: 12px 0; }
     .kardo-hint-btn {
       padding: 8px 14px;
@@ -476,6 +497,8 @@ function wrapHtmlDocument(bodyHtml: string, cardCss: string, input: RenderCardIn
     .typeBad { background: rgba(239, 68, 68, 0.25); color: ${isDark ? '#FCA5A5' : '#B91C1C'}; padding: 1px 3px; border-radius: 4px; text-decoration: line-through; }
     .typeMissed { background: rgba(156, 163, 175, 0.25); color: var(--muted); padding: 1px 3px; border-radius: 4px; }
     ${cardCss}
+    /* Many shared decks hard-code black on white for .card; a deck's own .card.nightMode rule still wins. */
+    ${isDark ? 'body.nightMode { background: var(--bg); color: var(--fg); }' : ''}
   </style>
   <script>
     window.__kardoPost = function(payload) {
@@ -488,6 +511,35 @@ function wrapHtmlDocument(bodyHtml: string, cardCss: string, input: RenderCardIn
         }
       } catch (e) {}
     };
+
+    // The card fills the screen in its own document, so the app never sees touches made on it.
+    (function() {
+      var start = null;
+      var lastTap = 0;
+      var interactive = 'a,button,input,textarea,select,audio,video,.katex-display';
+      addEventListener('touchstart', function(e) {
+        var t = e.touches[0];
+        start = e.touches.length === 1 && !e.target.closest(interactive) ? { x: t.clientX, y: t.clientY } : null;
+      }, { passive: true });
+      addEventListener('touchend', function(e) {
+        if (!start) return;
+        var dx = e.changedTouches[0].clientX - start.x;
+        var dy = e.changedTouches[0].clientY - start.y;
+        start = null;
+        if (String(getSelection())) return;
+        var ax = Math.abs(dx), ay = Math.abs(dy);
+        var scrolls = document.documentElement.scrollHeight > innerHeight + 4;
+        if (ax > 65 && ax > ay * 1.4) {
+          __kardoPost({ type: 'gesture', gesture: dx > 0 ? 'swipeRight' : 'swipeLeft' });
+        } else if (ay > 75 && ay > ax * 1.4 && !scrolls) {
+          __kardoPost({ type: 'gesture', gesture: dy < 0 ? 'swipeUp' : 'swipeDown' });
+        } else if (ax < 10 && ay < 10) {
+          var now = Date.now();
+          if (now - lastTap < 300) { lastTap = 0; __kardoPost({ type: 'gesture', gesture: 'doubleTap' }); }
+          else lastTap = now;
+        }
+      }, { passive: true });
+    })();
   </script>
 </head>
 <body class="card ${isDark ? 'nightMode night_mode' : ''}">

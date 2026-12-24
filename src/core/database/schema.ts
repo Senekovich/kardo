@@ -296,6 +296,9 @@ export function createDefaultCollectionConf(): CollectionMeta['conf'] {
     sortBackwards: false,
     addToCur: true,
     rollover: 4,
+    // Without these, Anki treats the collection as using its discontinued v1 scheduler.
+    schedVer: 2,
+    sched2021: true,
   };
 }
 

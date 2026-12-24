@@ -1,6 +1,6 @@
 {
   "name": "kardo",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo-google-fonts/instrument-serif": "^0.4.1",
@@ -23,6 +23,7 @@
     "expo-status-bar": "~58.0.6",
     "fflate": "^0.8.4",
     "fzstd": "^0.1.1",
+    "katex": "^0.19.1",
     "lucide-react-native": "^1.90.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -40,6 +41,8 @@
   "devDependencies": {
     "@types/react": "~19.3.0",
     "@types/sql.js": "^1.16.1",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2"
   },
@@ -49,9 +52,11 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "build:pwa": "expo export --platform web --output-dir dist && node scripts/prepare-pwa.mjs dist",
+    "build:katex-css": "node scripts/build-katex-css.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "lint": "expo lint"
   },
   "private": true
 }

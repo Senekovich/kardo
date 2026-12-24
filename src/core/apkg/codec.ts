@@ -1,7 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { decompress as zstdDecompress } from 'fzstd';
 import { openTempMemoryDriver, type SqlDriver } from '../database/driver';
-import { AnkiRepository, FIELD_SEPARATOR } from '../database/repository';
+import { AnkiRepository, FIELD_SEPARATOR, dayIndexSince, generateUniqueId } from '../database/repository';
 import { ANKI_SCHEMA_SQL, createDefaultDeckConfig } from '../database/schema';
 import type { AnkiCard, AnkiDeck, AnkiNote, CardFlag, DeckConfig, NoteType, Rating, RevlogEntry } from '../types';
 
@@ -30,6 +30,20 @@ function isZstdCompressed(bytes: Uint8Array): boolean {
     bytes[2] === ZSTD_MAGIC[2] &&
     bytes[3] === ZSTD_MAGIC[3]
   );
+}
+
+/**
+ * Modern collections declare columns as COLLATE unicase, which only Anki's own SQLite build registers.
+ * NOCASE padded to the same length keeps the file image valid and lets any SQLite read it.
+ */
+function withoutUnicase(sqliteBytes: Uint8Array): Uint8Array {
+  const needle = strToU8('COLLATE unicase');
+  const replacement = strToU8('COLLATE NOCASE ');
+  const out = sqliteBytes.slice();
+  for (let i = out.indexOf(needle[0]); i !== -1; i = out.indexOf(needle[0], i + 1)) {
+    if (needle.every((byte, j) => out[i + j] === byte)) out.set(replacement, i);
+  }
+  return out;
 }
 
 /**
@@ -143,6 +157,7 @@ async function readModelsAndDecksFromSourceDb(
   models: Record<string, NoteType>;
   decks: Record<string, AnkiDeck>;
   dconf: Record<string, DeckConfig>;
+  crt: number;
 }> {
   const tables = await srcDb.getAll<{ name: string }>(
     `SELECT name FROM sqlite_master WHERE type = 'table'`
@@ -192,26 +207,25 @@ async function readModelsAndDecksFromSourceDb(
       const tmpls = tmplRows
         .filter((t) => Number(t.ntid) === id)
         .map((t) => {
-          // Template config in v18 is a small protobuf containing qfmt (field 1) and afmt (field 2)
-          const cfg = t.config instanceof Uint8Array ? extractProtobufStrings(t.config) : [];
+          const cfg = protobufFields(t.config);
           return {
             name: String(t.name || `Card ${Number(t.ord) + 1}`),
             ord: Number(t.ord),
-            qfmt: cfg[0] || `{{${flds[0]?.name ?? 'Front'}}}`,
-            afmt: cfg[1] || `{{FrontSide}}<hr id="answer">{{${flds[1]?.name ?? 'Back'}}}`,
+            qfmt: protobufText(cfg.get(1)) || `{{${flds[0]?.name ?? 'Front'}}}`,
+            afmt: protobufText(cfg.get(2)) || `{{FrontSide}}<hr id="answer">{{${flds[1]?.name ?? 'Back'}}}`,
           };
         });
 
-      const isCloze = /cloze/i.test(name) || tmpls.some((t) => /\{\{cloze:/i.test(t.qfmt));
+      const ntConfig = protobufFields(nt.config);
       models[String(id)] = {
         id,
         name,
-        type: isCloze ? 1 : 0,
+        type: ntConfig.get(1) === 1 ? 1 : 0,
         mod: Number(nt.mtime_secs ?? Math.floor(Date.now() / 1000)),
         usn: -1,
-        sortf: 0,
+        sortf: Number(ntConfig.get(2) ?? 0),
         did: 1,
-        css: '',
+        css: protobufText(ntConfig.get(3)),
         flds: flds.length > 0 ? flds : [{ name: 'Front', ord: 0, sticky: false, rtl: false, font: 'Plus Jakarta Sans', size: 20 }],
         tmpls:
           tmpls.length > 0
@@ -235,7 +249,7 @@ async function readModelsAndDecksFromSourceDb(
         conf: 1,
         desc: '',
         collapsed: false,
-        dyn: 0,
+        dyn: protobufFields(d.kind).has(2) ? 1 : 0,
         newToday: [0, 0],
         revToday: [0, 0],
         lrnToday: [0, 0],
@@ -244,45 +258,55 @@ async function readModelsAndDecksFromSourceDb(
     }
   }
 
-  return { models, decks, dconf };
+  return { models, decks, dconf, crt: Number(colRow?.crt ?? 0) };
 }
 
-function extractProtobufStrings(bytes: Uint8Array): string[] {
-  const decoder = new TextDecoder('utf-8');
-  const results: string[] = [];
+/** First value of each protobuf field; nested messages and strings stay as bytes. */
+function readProtobufFields(bytes: Uint8Array): Map<number, number | Uint8Array> {
+  const fields = new Map<number, number | Uint8Array>();
   let offset = 0;
 
   const readVarint = (): number => {
     let val = 0;
-    let shift = 0;
+    let scale = 1;
     while (offset < bytes.length) {
       const b = bytes[offset++];
-      val |= (b & 0x7f) << shift;
+      val += (b & 0x7f) * scale; // ids exceed 32 bits, so no bit shifts
       if ((b & 0x80) === 0) break;
-      shift += 7;
+      scale *= 128;
     }
-    return val >>> 0;
+    return val;
   };
 
   while (offset < bytes.length) {
     const tag = readVarint();
-    const wire = tag & 0x07;
-    if (wire === 2) {
+    const field = Math.floor(tag / 8);
+    const wire = tag % 8;
+    let value: number | Uint8Array;
+    if (wire === 0) {
+      value = readVarint();
+    } else if (wire === 2) {
       const len = readVarint();
-      if (offset + len > bytes.length) break;
-      results.push(decoder.decode(bytes.subarray(offset, offset + len)));
+      value = bytes.subarray(offset, offset + len);
       offset += len;
-    } else if (wire === 0) {
-      readVarint();
-    } else if (wire === 5) {
-      offset += 4;
-    } else if (wire === 1) {
-      offset += 8;
+    } else if (wire === 5 || wire === 1) {
+      const len = wire === 5 ? 4 : 8;
+      value = bytes.subarray(offset, offset + len);
+      offset += len;
     } else {
       break;
     }
+    if (!fields.has(field)) fields.set(field, value);
   }
-  return results;
+  return fields;
+}
+
+function protobufFields(blob: unknown): Map<number, number | Uint8Array> {
+  return blob instanceof Uint8Array ? readProtobufFields(blob) : new Map();
+}
+
+function protobufText(value: number | Uint8Array | undefined): string {
+  return value instanceof Uint8Array ? new TextDecoder('utf-8').decode(value) : '';
 }
 
 export async function importApkgBuffer(
@@ -302,7 +326,7 @@ export async function importApkgBuffer(
   if (archive['collection.anki21b']) {
     sourceFormat = 'anki21b';
     const raw = archive['collection.anki21b'];
-    sqliteBytes = isZstdCompressed(raw) ? zstdDecompress(raw) : raw;
+    sqliteBytes = withoutUnicase(isZstdCompressed(raw) ? zstdDecompress(raw) : raw);
   } else if (archive['collection.anki21']) {
     sourceFormat = 'anki21';
     sqliteBytes = archive['collection.anki21'];
@@ -324,7 +348,9 @@ export async function importApkgBuffer(
   let mediaFilesImported = 0;
 
   try {
-    const { models, decks } = await readModelsAndDecksFromSourceDb(srcDb);
+    const { models, decks, dconf, crt } = await readModelsAndDecksFromSourceDb(srcDb);
+    const preserve = Boolean(options?.preserveScheduling);
+    if (preserve) await repo.importDeckConfigs(Object.values(dconf));
 
     // 1. Merge Note Types
     for (const nt of Object.values(models)) {
@@ -343,9 +369,11 @@ export async function importApkgBuffer(
         deckIdMap.set(1, 1);
         continue;
       }
+      if (d.dyn === 1) continue; // its cards go back to their home decks below
       const cleanName = String(d.name || 'Imported').replace(/\u001f/g, '::');
       const ensured = await repo.ensureDeck(cleanName, d.desc || '');
       deckIdMap.set(oldId, ensured.id);
+      if (preserve && dconf[String(d.conf)]) await repo.setDeckConfigId(ensured.id, d.conf);
       decksImported++;
     }
 
@@ -356,15 +384,19 @@ export async function importApkgBuffer(
       ? await srcDb.getAll<Record<string, unknown>>('SELECT * FROM revlog')
       : [];
 
-    const existingGuidRows = await repo.db.getAll<{ id: number; guid: string }>('SELECT id, guid FROM notes');
+    const existingGuidRows = await repo.db.getAll<{ id: number; guid: string; mod: number }>('SELECT id, guid, mod FROM notes');
     const existingByGuid = new Map<string, number>();
+    const existingMod = new Map<number, number>();
     for (const r of existingGuidRows) {
       existingByGuid.set(String(r.guid), Number(r.id));
+      existingMod.set(Number(r.id), Number(r.mod));
     }
 
     const noteIdMap = new Map<number, number>();
     const cardIdMap = new Map<number, number>();
-    const preserve = Boolean(options?.preserveScheduling);
+    const nowMs = Date.now();
+    // Review due dates count days from each collection's own creation date.
+    const dayShift = repo.getTodayDayIndex(nowMs) - dayIndexSince(crt, nowMs, repo.getMeta().conf.rollover);
     const nowSec = Math.floor(Date.now() / 1000);
 
     await repo.db.withTransaction(async () => {
@@ -374,16 +406,17 @@ export async function importApkgBuffer(
         const existingNid = existingByGuid.get(guid);
 
         if (existingNid) {
+          noteIdMap.set(oldNid, existingNid);
+          if (Number(n.mod ?? 0) <= (existingMod.get(existingNid) ?? 0)) continue;
           await repo.db.run(
             `UPDATE notes SET mod = ?, usn = -1, tags = ?, flds = ?, sfld = ?, csum = ? WHERE id = ?`,
             [nowSec, String(n.tags ?? ''), String(n.flds ?? ''), String(n.sfld ?? ''), Number(n.csum ?? 0), existingNid]
           );
-          noteIdMap.set(oldNid, existingNid);
           notesUpdated++;
         } else {
           // Avoid primary key collision
           const clash = await repo.db.getFirst<{ id: number }>('SELECT id FROM notes WHERE id = ?', [oldNid]);
-          const newNid = clash ? Date.now() + Math.floor(Math.random() * 100000) : oldNid;
+          const newNid = clash ? generateUniqueId() : oldNid;
           await repo.db.run(
             `INSERT INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data)
              VALUES (?, ?, ?, ?, -1, ?, ?, ?, ?, ?, ?)`,
@@ -410,7 +443,11 @@ export async function importApkgBuffer(
         const oldCid = Number(c.id);
         const targetNid = noteIdMap.get(Number(c.nid));
         if (!targetNid) continue;
-        const targetDid = deckIdMap.get(Number(c.did)) ?? 1;
+        const borrowed = Number(c.odid ?? 0) > 0;
+        const targetDid = deckIdMap.get(Number(borrowed ? c.odid : c.did)) ?? 1;
+        const type = Number(c.type ?? 0);
+        const sourceDue = Number((borrowed ? c.odue : c.due) ?? 0);
+        const dueIsDay = type === 2 || (type !== 0 && sourceDue < 1000000000);
         const ord = Number(c.ord ?? 0);
 
         // Skip if note+ord card already exists
@@ -424,7 +461,7 @@ export async function importApkgBuffer(
         }
 
         const clash = await repo.db.getFirst<{ id: number }>('SELECT id FROM cards WHERE id = ?', [oldCid]);
-        const newCid = clash ? Date.now() + Math.floor(Math.random() * 100000) : oldCid;
+        const newCid = clash ? generateUniqueId() : oldCid;
 
         await repo.db.run(
           `INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data)
@@ -435,16 +472,16 @@ export async function importApkgBuffer(
             targetDid,
             ord,
             nowSec,
-            preserve ? Number(c.type ?? 0) : 0,
+            preserve ? type : 0,
             preserve ? Number(c.queue ?? 0) : 0,
-            preserve ? Number(c.due ?? 1) : repo.getMeta().conf.nextPos++,
+            preserve ? sourceDue + (dueIsDay ? dayShift : 0) : repo.takeNextPosition(),
             preserve ? Number(c.ivl ?? 0) : 0,
             preserve ? Number(c.factor ?? 0) : 0,
             preserve ? Number(c.reps ?? 0) : 0,
             preserve ? Number(c.lapses ?? 0) : 0,
             preserve ? Number(c.left ?? 0) : 0,
-            preserve ? Number(c.odue ?? 0) : 0,
-            preserve ? Number(c.odid ?? 0) : 0,
+            0,
+            0,
             Number(c.flags ?? 0) as CardFlag,
             preserve ? String(c.data || '{}') : '{}',
           ]
@@ -491,7 +528,7 @@ export async function importApkgBuffer(
     await srcDb.close();
   }
 
-  await repo.reloadMeta();
+  await repo.saveMeta();
   return {
     notesImported,
     notesUpdated,
@@ -520,7 +557,7 @@ export async function exportApkgBuffer(
     const deckIds =
       typeof options?.deckId === 'number'
         ? repo.getDeckAndSubdeckIds(options.deckId)
-        : repo.getDecks().map((d) => d.id);
+        : repo.getDecks().filter((d) => d.dyn === 0).map((d) => d.id);
     const deckIdSet = new Set(deckIds);
 
     const exportedDecks: Record<string, AnkiDeck> = {};
@@ -530,24 +567,14 @@ export async function exportApkgBuffer(
       }
     }
 
+    // Cards borrowed by a filtered deck are exported from their home deck.
     const placeholders = deckIds.map(() => '?').join(',');
-    const cardRows =
-      deckIds.length > 0
-        ? await repo.db.getAll<Record<string, unknown>>(
-            `SELECT * FROM cards WHERE did IN (${placeholders})`,
-            deckIds
-          )
-        : [];
-
-    const noteIds = Array.from(new Set(cardRows.map((c) => Number(c.nid))));
-    const notePlaceholders = noteIds.map(() => '?').join(',');
-    const noteRows =
-      noteIds.length > 0
-        ? await repo.db.getAll<Record<string, unknown>>(
-            `SELECT * FROM notes WHERE id IN (${notePlaceholders})`,
-            noteIds
-          )
-        : [];
+    const inDecks = `(CASE WHEN odid > 0 THEN odid ELSE did END) IN (${placeholders})`;
+    const cardRows = await repo.db.getAll<Record<string, unknown>>(`SELECT * FROM cards WHERE ${inDecks}`, deckIds);
+    const noteRows = await repo.db.getAll<Record<string, unknown>>(
+      `SELECT * FROM notes WHERE id IN (SELECT nid FROM cards WHERE ${inDecks})`,
+      deckIds
+    );
 
     const usedModelIds = new Set(noteRows.map((n) => Number(n.mid)));
     const exportedModels: Record<string, NoteType> = {};
@@ -579,6 +606,7 @@ export async function exportApkgBuffer(
       ]
     );
 
+    let exportedPosition = 1;
     const referencedMedia = new Set<string>();
     const imgRegex = /src=["']([^"']+)["']/gi;
     const soundRegex = /\[sound:([^\]]+)\]/gi;
@@ -612,40 +640,38 @@ export async function exportApkgBuffer(
         );
       }
 
-      const exportedCids: number[] = [];
       for (const c of cardRows) {
         const cid = Number(c.id);
-        exportedCids.push(cid);
+        const borrowed = Number(c.odid) > 0;
         await exportDb.run(
           `INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data)
            VALUES (?, ?, ?, ?, ?, -1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             cid,
             Number(c.nid),
-            Number(c.did),
+            Number(borrowed ? c.odid : c.did),
             Number(c.ord),
             Number(c.mod),
             includeScheduling ? Number(c.type) : 0,
             includeScheduling ? Number(c.queue) : 0,
-            includeScheduling ? Number(c.due) : cid,
+            includeScheduling ? Number(borrowed ? c.odue : c.due) : exportedPosition++,
             includeScheduling ? Number(c.ivl) : 0,
             includeScheduling ? Number(c.factor) : 0,
             includeScheduling ? Number(c.reps) : 0,
             includeScheduling ? Number(c.lapses) : 0,
             includeScheduling ? Number(c.left) : 0,
-            includeScheduling ? Number(c.odue) : 0,
-            includeScheduling ? Number(c.odid) : 0,
+            0,
+            0,
             Number(c.flags),
             includeScheduling ? String(c.data || '{}') : '{}',
           ]
         );
       }
 
-      if (includeScheduling && exportedCids.length > 0) {
-        const cidPlaceholders = exportedCids.map(() => '?').join(',');
+      if (includeScheduling) {
         const revRows = await repo.db.getAll<Record<string, unknown>>(
-          `SELECT * FROM revlog WHERE cid IN (${cidPlaceholders})`,
-          exportedCids
+          `SELECT * FROM revlog WHERE cid IN (SELECT id FROM cards WHERE ${inDecks})`,
+          deckIds
         );
         for (const r of revRows) {
           await exportDb.run(
@@ -689,6 +715,72 @@ export async function exportApkgBuffer(
     return zipSync(files, { level: 6 });
   } finally {
     await exportDb.close();
+  }
+}
+
+const SYNCED_TABLES = {
+  notes: 'id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data',
+  cards: 'id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data',
+  revlog: 'id, cid, usn, ease, ivl, lastIvl, factor, time, type',
+};
+
+/** A copy of the collection as a sync server expects it: nothing pending, no Kardo-only table. */
+export async function serializeForFullUpload(repo: AnkiRepository): Promise<Uint8Array> {
+  const copyDb = await openTempMemoryDriver(await repo.db.serialize());
+  try {
+    const copy = new AnkiRepository(copyDb);
+    await copy.init();
+    await copy.markSynced(0, 0, repo.getMeta().mod);
+    await copyDb.exec('DROP TABLE kardo_meta');
+    return await copyDb.serialize();
+  } finally {
+    await copyDb.close();
+  }
+}
+
+export async function restoreBackupBuffer(
+  repo: AnkiRepository,
+  colpkgBytes: Uint8Array,
+  mediaCallbacks: MediaStoreCallbacks
+): Promise<void> {
+  const archive = unzipSync(colpkgBytes);
+  await replaceCollection(repo, archive['collection.anki21']);
+  // The server's history no longer lines up with this collection, so the next sync must be a full one.
+  repo.getMeta().scm = Date.now();
+  await repo.saveMeta();
+  for (const [key, filename] of Object.entries(parseMediaMap(archive))) {
+    await mediaCallbacks.saveMediaFile(filename, archive[key]);
+  }
+}
+
+/** Replaces notes, cards, decks and history with a downloaded collection, keeping every id. */
+export async function replaceCollection(repo: AnkiRepository, sqliteBytes: Uint8Array): Promise<void> {
+  const srcDb = await openTempMemoryDriver(sqliteBytes);
+  try {
+    const col = await srcDb.getFirst<Record<string, unknown>>('SELECT * FROM col');
+    if (!col || !String(col.models)) throw new Error('The server sent a collection format Kardo cannot read.');
+
+    await repo.db.withTransaction(async () => {
+      await repo.db.run('DELETE FROM graves');
+      for (const [table, columnList] of Object.entries(SYNCED_TABLES)) {
+        const columns = columnList.split(', ');
+        const rows = await srcDb.getAll<Record<string, string | number>>(`SELECT ${columnList} FROM ${table}`);
+        await repo.db.run(`DELETE FROM ${table}`);
+        for (const row of rows) {
+          await repo.db.run(
+            `INSERT INTO ${table} (${columnList}) VALUES (${columns.map(() => '?').join(', ')})`,
+            columns.map((c) => row[c])
+          );
+        }
+      }
+      await repo.db.run(
+        `UPDATE col SET crt = ?, mod = ?, scm = ?, usn = ?, ls = ?, conf = ?, models = ?, decks = ?, dconf = ? WHERE id = 1`,
+        [col.crt, col.mod, col.scm, col.usn, col.mod, col.conf, col.models, col.decks, col.dconf] as (string | number)[]
+      );
+    });
+    await repo.reloadMeta();
+  } finally {
+    await srcDb.close();
   }
 }
 

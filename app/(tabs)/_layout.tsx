@@ -1,7 +1,7 @@
 import { Tabs, useRouter } from 'expo-router';
 import { BarChart3, Layers, Search, SlidersHorizontal } from 'lucide-react-native';
 import React from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCollection } from '@/state/CollectionContext';
 import { FONTS } from '@/theme/tokens';
@@ -21,7 +21,7 @@ function KardoTabBar({ activeRouteName }: KardoTabBarProps) {
   const router = useRouter();
   const { theme } = useCollection();
   const insets = useSafeAreaInsets();
-  const bottomPad = Platform.OS === 'ios' ? Math.max(insets.bottom, 16) : 8;
+  const bottomPad = Math.max(insets.bottom, 8);
 
   return (
     <View
@@ -50,14 +50,7 @@ function KardoTabBar({ activeRouteName }: KardoTabBarProps) {
             }}
             style={({ pressed }) => [styles.tabBtn, pressed && { opacity: 0.65 }]}
           >
-            <View
-              style={[
-                styles.iconPill,
-                isFocused && { backgroundColor: theme.accent },
-              ]}
-            >
-              <Icon size={20} color={isFocused ? theme.accentText : color} strokeWidth={isFocused ? 2.3 : 1.9} />
-            </View>
+            <Icon size={23} color={color} strokeWidth={isFocused ? 2.2 : 1.7} />
             <Text style={[styles.label, { color }]} numberOfLines={1}>
               {label}
             </Text>
@@ -98,15 +91,8 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
-    paddingVertical: 2,
-  },
-  iconPill: {
-    width: 50,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: 4,
+    minHeight: 46,
   },
   label: {
     fontFamily: FONTS.sansSemi,

@@ -13,18 +13,17 @@ import type {
   NoteType,
   Rating,
   RevlogEntry,
+  SchedulePreview,
   StudyCounts,
   StudyStats,
   UndoRecord,
 } from '../types';
-import { answerCard, parseFsrsData, rescheduleCardsWithFsrs } from '../scheduler/scheduler';
+import { answerCard, parseFsrsData, previewRatings, rescheduleCardsWithFsrs } from '../scheduler/scheduler';
+import { sha1Hex } from '../sha1';
 import type { SqlDriver } from './driver';
 import {
   ANKI_SCHEMA_SQL,
-  DEFAULT_BASIC_MODEL_ID,
-  DEFAULT_CLOZE_MODEL_ID,
   DEFAULT_PREFERENCES,
-  DEFAULT_TYPE_MODEL_ID,
   createDefaultCollectionConf,
   createDefaultDeckConfig,
   createDefaultDecks,
@@ -34,11 +33,18 @@ import {
 export const FIELD_SEPARATOR = '\u001f';
 const DAY_SECONDS = 86400;
 
-let idCounter = 0;
+// Filtered decks sort before everything else that is due, matching Anki's own offset.
+const FILTERED_DUE_START = -100000;
+const FILTERED_REPEAT_STEP = 200;
+
+// Learning cards hold either an epoch timestamp (queue 1) or a day index (queue 3) in `due`.
+const RESTORED_QUEUE_SQL = `CASE WHEN type IN (1, 3) THEN (CASE WHEN due > 1000000000 THEN 1 ELSE 3 END) ELSE type END`;
+
+let lastId = 0;
 
 export function generateUniqueId(nowMs = Date.now()): number {
-  idCounter = (idCounter + 1) % 1000;
-  return nowMs * 1 + idCounter;
+  lastId = Math.max(nowMs, lastId + 1);
+  return lastId;
 }
 
 export function generateGuid(): string {
@@ -66,14 +72,8 @@ export function stripHtml(input: string): string {
 }
 
 export function computeFieldChecksum(sortField: string): number {
-  const clean = stripHtml(sortField);
-  // Deterministic 32-bit unsigned FNV-1a checksum matching Anki integer column bounds
-  let hash = 2166136261;
-  for (let i = 0; i < clean.length; i++) {
-    hash ^= clean.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
+  // Anki finds duplicates by the first 32 bits of the field's SHA-1.
+  return parseInt(sha1Hex(new TextEncoder().encode(stripHtml(sortField))).slice(0, 8), 16);
 }
 
 export function extractClozeOrdinals(fields: string[]): number[] {
@@ -97,6 +97,20 @@ export function normalizeStartOfDay(nowMs: number, rolloverHour = 4): number {
   return Math.floor(d.getTime() / 1000);
 }
 
+export function dayIndexSince(crtSec: number, nowMs: number, rolloverHour = 4): number {
+  const created = new Date(crtSec * 1000);
+  created.setHours(rolloverHour, 0, 0, 0);
+  // Rounded, because days are 23 or 25 hours long across DST changes.
+  return Math.round((normalizeStartOfDay(nowMs, rolloverHour) - created.getTime() / 1000) / DAY_SECONDS);
+}
+
+type RawDeckConfig = Partial<DeckConfig> & {
+  desiredRetention?: number;
+  fsrsParams6?: number[];
+  fsrsParams5?: number[];
+  fsrsWeights?: number[];
+};
+
 export class AnkiRepository {
   public readonly db: SqlDriver;
   private meta!: CollectionMeta;
@@ -108,7 +122,7 @@ export class AnkiRepository {
     this.db = db;
   }
 
-  async init(seedStarterDeck = false): Promise<void> {
+  async init(): Promise<void> {
     await this.db.exec(ANKI_SCHEMA_SQL);
     const existing = await this.db.getFirst<Record<string, unknown>>('SELECT * FROM col WHERE id = 1');
 
@@ -136,9 +150,6 @@ export class AnkiRepository {
       );
 
       await this.reloadMeta();
-      if (seedStarterDeck) {
-        await this.seedStarterContent();
-      }
     } else {
       await this.reloadMeta();
     }
@@ -170,14 +181,22 @@ export class AnkiRepository {
 
     this.dconf = {};
     for (const [k, v] of Object.entries(parsedDconf)) {
-      const dc = v as Partial<DeckConfig>;
+      const dc = v as RawDeckConfig;
+      const ankiWeights = [dc.fsrsParams6, dc.fsrsParams5, dc.fsrsWeights].find((w) => w && w.length > 0);
       this.dconf[k] = {
         ...fallbackConf,
         ...dc,
         new: { ...fallbackConf.new, ...(dc.new ?? {}) },
         rev: { ...fallbackConf.rev, ...(dc.rev ?? {}) },
         lapse: { ...fallbackConf.lapse, ...(dc.lapse ?? {}) },
-        fsrs: { ...fallbackConf.fsrs, ...(dc.fsrs ?? {}) },
+        fsrs: {
+          ...fallbackConf.fsrs,
+          enabled: rawConf.fsrs ?? fallbackConf.fsrs.enabled,
+          maximumInterval: dc.rev?.maxIvl ?? fallbackConf.fsrs.maximumInterval,
+          ...(dc.fsrs ?? {}),
+          ...(dc.desiredRetention ? { desiredRetention: dc.desiredRetention } : {}),
+          ...(ankiWeights ? { weights: ankiWeights } : {}),
+        },
       };
     }
     if (!this.dconf['1']) {
@@ -185,7 +204,7 @@ export class AnkiRepository {
     }
   }
 
-  private async saveMeta(touchMod = true): Promise<void> {
+  async saveMeta(touchMod = true): Promise<void> {
     if (touchMod) {
       this.meta.mod = Date.now();
     }
@@ -207,13 +226,70 @@ export class AnkiRepository {
     );
   }
 
+  private async touch(): Promise<void> {
+    this.meta.mod = Date.now();
+    await this.db.run('UPDATE col SET mod = ? WHERE id = 1', [this.meta.mod]);
+  }
+
+  takeNextPosition(): number {
+    return this.meta.conf.nextPos++;
+  }
+
+  async applySyncedObjects(changes: {
+    models?: NoteType[];
+    decks?: AnkiDeck[];
+    dconf?: DeckConfig[];
+    conf?: Partial<CollectionMeta['conf']>;
+    crt?: number;
+  }): Promise<void> {
+    const merge = <T extends { id: number; mod: number; usn: number }>(target: Record<string, T>, incoming: T[] = []) => {
+      for (const item of incoming) {
+        const local = target[String(item.id)];
+        if (!local || local.usn !== -1 || local.mod < item.mod) target[String(item.id)] = item;
+      }
+    };
+    merge(this.models, changes.models);
+    merge(this.decks, changes.decks);
+    merge(this.dconf, changes.dconf);
+    if (changes.conf) Object.assign(this.meta.conf, changes.conf);
+    if (changes.crt) this.meta.crt = changes.crt;
+    await this.saveMeta(false);
+    await this.reloadMeta();
+  }
+
+  async applySyncedGraves(graves: { cards?: number[]; notes?: number[]; decks?: number[] }): Promise<void> {
+    await this.db.withTransaction(async () => {
+      for (const cid of graves.cards ?? []) await this.db.run('DELETE FROM cards WHERE id = ?', [cid]);
+      for (const nid of graves.notes ?? []) await this.db.run('DELETE FROM notes WHERE id = ?', [nid]);
+      for (const did of graves.decks ?? []) delete this.decks[String(did)];
+    });
+    await this.saveMeta(false);
+  }
+
+  async markSynced(rowUsn: number, colUsn: number, mod: number): Promise<void> {
+    await this.db.withTransaction(async () => {
+      for (const table of ['notes', 'cards', 'revlog']) {
+        await this.db.run(`UPDATE ${table} SET usn = ? WHERE usn = -1`, [rowUsn]);
+      }
+      await this.db.run('DELETE FROM graves');
+    });
+    for (const group of [this.models, this.decks, this.dconf]) {
+      for (const item of Object.values(group)) {
+        if (item.usn === -1) item.usn = rowUsn;
+      }
+    }
+    this.meta.usn = colUsn;
+    this.meta.mod = mod;
+    this.meta.ls = mod;
+    await this.saveMeta(false);
+  }
+
   getMeta(): CollectionMeta {
     return this.meta;
   }
 
   getTodayDayIndex(nowMs = Date.now()): number {
-    const startSec = normalizeStartOfDay(nowMs, this.meta.conf.rollover ?? 4);
-    return Math.max(0, Math.floor((startSec - this.meta.crt) / DAY_SECONDS));
+    return Math.max(0, dayIndexSince(this.meta.crt, nowMs, this.meta.conf.rollover ?? 4));
   }
 
   // --- Preferences ---
@@ -294,10 +370,20 @@ export class AnkiRepository {
   async saveDeckConfig(config: DeckConfig): Promise<void> {
     this.dconf[String(config.id)] = {
       ...config,
+      ...{ desiredRetention: config.fsrs.desiredRetention, fsrsParams6: config.fsrs.weights },
       mod: Math.floor(Date.now() / 1000),
       usn: -1,
     };
     await this.saveMeta();
+  }
+
+  async importDeckConfigs(configs: DeckConfig[]): Promise<void> {
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const config of configs) {
+      this.dconf[String(config.id)] = { ...config, mod: nowSec, usn: -1 };
+    }
+    await this.saveMeta();
+    await this.reloadMeta();
   }
 
   async createDeckConfig(name: string, cloneFromId = 1): Promise<DeckConfig> {
@@ -387,8 +473,15 @@ export class AnkiRepository {
     const deck = this.decks[String(did)];
     if (!deck) return;
     const oldName = deck.name;
-    const clean = newName.trim();
+    const clean = newName
+      .split('::')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join('::');
     if (!clean) throw new Error('Deck name cannot be empty');
+    const clash = this.getDeckByName(clean);
+    if (clash && clash.id !== did) throw new Error(`A deck named "${clean}" already exists.`);
+    if (clean.startsWith(`${oldName}::`)) throw new Error('A deck cannot be moved inside itself.');
 
     const nowSec = Math.floor(Date.now() / 1000);
     for (const d of Object.values(this.decks)) {
@@ -402,6 +495,8 @@ export class AnkiRepository {
         d.usn = -1;
       }
     }
+    const parentEnd = clean.lastIndexOf('::');
+    if (parentEnd > 0) await this.ensureDeck(clean.slice(0, parentEnd));
     await this.saveMeta();
   }
 
@@ -425,15 +520,23 @@ export class AnkiRepository {
     const ids = this.getDeckAndSubdeckIds(did);
     const placeholders = ids.map(() => '?').join(',');
 
+    // Cards in a filtered deck are only borrowed from their home deck.
+    for (const id of ids) {
+      if (this.decks[String(id)]?.dyn === 1) await this.emptyFilteredDeck(id);
+    }
+
     await this.db.withTransaction(async () => {
       const cards = await this.db.getAll<{ id: number; nid: number }>(
-        `SELECT id, nid FROM cards WHERE did IN (${placeholders})`,
-        ids
+        `SELECT id, nid FROM cards WHERE did IN (${placeholders}) OR odid IN (${placeholders})`,
+        [...ids, ...ids]
       );
       for (const c of cards) {
         await this.recordGrave(c.id, 0);
       }
-      await this.db.run(`DELETE FROM cards WHERE did IN (${placeholders})`, ids);
+      await this.db.run(`DELETE FROM cards WHERE did IN (${placeholders}) OR odid IN (${placeholders})`, [
+        ...ids,
+        ...ids,
+      ]);
 
       // Delete orphaned notes that no longer have any cards
       const nids = Array.from(new Set(cards.map((c) => c.nid)));
@@ -475,6 +578,8 @@ export class AnkiRepository {
       collapsed: false,
       dyn: 1,
       resched,
+      terms: [['', 100, 0]],
+      separate: true,
       newToday: [0, 0],
       revToday: [0, 0],
       lrnToday: [0, 0],
@@ -490,7 +595,7 @@ export class AnkiRepository {
                             odue = CASE WHEN odid = 0 THEN due ELSE odue END,
                             did = ?, due = ?, mod = ?, usn = -1
            WHERE id = ? AND queue >= 0`,
-          [id, i + 1, nowSec, cid]
+          [id, FILTERED_DUE_START + i, nowSec, cid]
         );
       }
     });
@@ -508,6 +613,7 @@ export class AnkiRepository {
        WHERE did = ?`,
       [nowSec, did]
     );
+    await this.touch();
   }
 
   // --- Notes & Cards ---
@@ -632,11 +738,11 @@ export class AnkiRepository {
       );
 
       if (typeof updates.deckId === 'number') {
-        await this.db.run(`UPDATE cards SET did = ?, mod = ?, usn = -1 WHERE nid = ?`, [
-          updates.deckId,
-          nowSec,
-          nid,
-        ]);
+        await this.db.run(
+          `UPDATE cards SET did = ?, due = CASE WHEN odid > 0 THEN odue ELSE due END,
+                            odid = 0, odue = 0, mod = ?, usn = -1 WHERE nid = ?`,
+          [updates.deckId, nowSec, nid]
+        );
       }
 
       // Sync Cloze cards when cloze numbers are added/removed
@@ -645,7 +751,7 @@ export class AnkiRepository {
         if (desiredOrds.size === 0) desiredOrds.add(0);
         const existingCards = await this.getCardsForNote(nid);
         const existingOrds = new Set(existingCards.map((c) => c.ord));
-        const targetDeckId = updates.deckId ?? existingCards[0]?.did ?? 1;
+        const targetDeckId = updates.deckId ?? (existingCards[0]?.odid || existingCards[0]?.did || 1);
 
         for (const ord of desiredOrds) {
           if (!existingOrds.has(ord)) {
@@ -816,6 +922,20 @@ export class AnkiRepository {
     return rows.map((r) => this.mapCardRow(r));
   }
 
+  private async withNote(card: AnkiCard): Promise<CardWithNote | null> {
+    const note = await this.getNote(card.nid);
+    if (!note) return null;
+    const noteType = this.models[String(note.mid)];
+    const deck = this.decks[String(card.did)] ?? this.decks['1'];
+    if (!noteType || !deck) return null;
+    return { card, note, noteType, deck };
+  }
+
+  async getCardWithNote(cid: number): Promise<CardWithNote | null> {
+    const card = await this.getCard(cid);
+    return card ? this.withNote(card) : null;
+  }
+
   async getAllCardsWithNotes(): Promise<CardWithNote[]> {
     const cardRows = await this.db.getAll<Record<string, unknown>>('SELECT * FROM cards ORDER BY id DESC');
     const noteRows = await this.db.getAll<Record<string, unknown>>('SELECT * FROM notes');
@@ -869,12 +989,58 @@ export class AnkiRepository {
     const lastDay = lastDayStr ? parseInt(lastDayStr, 10) : -1;
     if (lastDay !== today) {
       await this.db.run(
-        `UPDATE cards SET queue = CASE type WHEN 0 THEN 0 WHEN 1 THEN 1 WHEN 2 THEN 2 ELSE 1 END, mod = ?, usn = -1
-         WHERE queue IN (-2, -3)`,
+        `UPDATE cards SET queue = ${RESTORED_QUEUE_SQL}, mod = ?, usn = -1 WHERE queue IN (-2, -3)`,
         [Math.floor(nowMs / 1000)]
       );
+      await this.touch();
       await this.setKv('last_unbury_day', String(today));
     }
+  }
+
+  /** What is left of a deck's own daily limits, ignoring its parents. Filtered decks have none. */
+  private remainingToday(deck: AnkiDeck, today: number): { fresh: number; review: number } {
+    if (deck.dyn === 1) return { fresh: Infinity, review: Infinity };
+    const config = this.getDeckConfigForDeck(deck.id);
+    return {
+      fresh: Math.max(0, config.new.perDay - this.getTodayCount(deck.newToday, today)),
+      review: Math.max(0, config.rev.perDay - this.getTodayCount(deck.revToday, today)),
+    };
+  }
+
+  private getAncestors(deck: AnkiDeck): AnkiDeck[] {
+    const parts = deck.name.split('::');
+    return parts
+      .slice(0, -1)
+      .map((_, i) => this.getDeckByName(parts.slice(0, i + 1).join('::')))
+      .filter((d): d is AnkiDeck => Boolean(d));
+  }
+
+  /** Decks under `did` that can still show cards, given every limit between them and `did`. */
+  private decksWithinLimit(did: number, today: number, kind: 'fresh' | 'review'): number[] {
+    const root = this.decks[String(did)];
+    if (!root) return [did];
+    return this.getDeckAndSubdeckIds(did).filter((id) => {
+      const deck = this.decks[String(id)];
+      const chain = [deck, ...this.getAncestors(deck).filter((a) => a.name.length >= root.name.length)];
+      return chain.every((d) => this.remainingToday(d, today)[kind] > 0);
+    });
+  }
+
+  private limitedCount(
+    deck: AnkiDeck,
+    available: Map<number, number>,
+    today: number,
+    kind: 'fresh' | 'review'
+  ): number {
+    const prefix = `${deck.name}::`;
+    const children = Object.values(this.decks).filter(
+      (d) => d.name.startsWith(prefix) && !d.name.slice(prefix.length).includes('::')
+    );
+    const total = children.reduce(
+      (sum, child) => sum + this.limitedCount(child, available, today, kind),
+      available.get(deck.id) ?? 0
+    );
+    return Math.min(total, this.remainingToday(deck, today)[kind]);
   }
 
   async getDeckCounts(did: number, nowMs = Date.now()): Promise<StudyCounts> {
@@ -884,10 +1050,9 @@ export class AnkiRepository {
     const ids = this.getDeckAndSubdeckIds(did);
     const placeholders = ids.map(() => '?').join(',');
     const deck = this.decks[String(did)];
-    const config = this.getDeckConfigForDeck(did);
 
-    const newRow = await this.db.getFirst<{ cnt: number }>(
-      `SELECT COUNT(*) as cnt FROM cards WHERE did IN (${placeholders}) AND queue = 0`,
+    const newRows = await this.db.getAll<{ did: number; cnt: number }>(
+      `SELECT did, COUNT(*) as cnt FROM cards WHERE did IN (${placeholders}) AND queue = 0 GROUP BY did`,
       ids
     );
     const learnRow = await this.db.getFirst<{ cnt: number }>(
@@ -896,8 +1061,8 @@ export class AnkiRepository {
          AND ((queue = 1 AND due <= ?) OR (queue = 3 AND due <= ?))`,
       [...ids, nowSec + collapseSec, today]
     );
-    const revRow = await this.db.getFirst<{ cnt: number }>(
-      `SELECT COUNT(*) as cnt FROM cards WHERE did IN (${placeholders}) AND queue = 2 AND due <= ?`,
+    const revRows = await this.db.getAll<{ did: number; cnt: number }>(
+      `SELECT did, COUNT(*) as cnt FROM cards WHERE did IN (${placeholders}) AND queue = 2 AND due <= ? GROUP BY did`,
       [...ids, today]
     );
     const totalRow = await this.db.getFirst<{ cnt: number }>(
@@ -905,15 +1070,12 @@ export class AnkiRepository {
       ids
     );
 
-    const newDone = this.getTodayCount(deck?.newToday, today);
-    const revDone = this.getTodayCount(deck?.revToday, today);
-    const newRemaining = Math.max(0, (config.new.perDay ?? 20) - newDone);
-    const revRemaining = Math.max(0, (config.rev.perDay ?? 200) - revDone);
+    const byDeck = (rows: { did: number; cnt: number }[]) => new Map(rows.map((r) => [Number(r.did), Number(r.cnt)]));
 
     return {
-      newCount: Math.min(Number(newRow?.cnt ?? 0), newRemaining),
+      newCount: deck ? this.limitedCount(deck, byDeck(newRows), today, 'fresh') : 0,
       learnCount: Number(learnRow?.cnt ?? 0),
-      reviewCount: Math.min(Number(revRow?.cnt ?? 0), revRemaining),
+      reviewCount: deck ? this.limitedCount(deck, byDeck(revRows), today, 'review') : 0,
       totalCards: Number(totalRow?.cnt ?? 0),
     };
   }
@@ -935,6 +1097,7 @@ export class AnkiRepository {
     });
 
     const nodeMap = new Map<string, DeckTreeNode>();
+    const nodes: DeckTreeNode[] = [];
     const roots: DeckTreeNode[] = [];
 
     for (const deck of filteredDecks) {
@@ -947,9 +1110,10 @@ export class AnkiRepository {
         children: [],
       };
       nodeMap.set(deck.name, node);
+      nodes.push(node);
     }
 
-    for (const node of nodeMap.values()) {
+    for (const node of nodes) {
       const idx = node.deck.name.lastIndexOf('::');
       if (idx === -1) {
         roots.push(node);
@@ -974,7 +1138,6 @@ export class AnkiRepository {
     const collapseSec = this.meta.conf.collapseTime ?? 1200;
     const ids = this.getDeckAndSubdeckIds(did);
     const placeholders = ids.map(() => '?').join(',');
-    const deck = this.decks[String(did)];
     const config = this.getDeckConfigForDeck(did);
 
     // 1. Intraday learning due NOW
@@ -992,21 +1155,21 @@ export class AnkiRepository {
     }
 
     // 3. Review cards due today (respecting daily review limit)
-    const revDone = this.getTodayCount(deck?.revToday, today);
-    if (!cardRow && revDone < (config.rev.perDay ?? 200)) {
+    const reviewIds = this.decksWithinLimit(did, today, 'review');
+    if (!cardRow && reviewIds.length > 0) {
       cardRow = await this.db.getFirst<Record<string, unknown>>(
-        `SELECT * FROM cards WHERE did IN (${placeholders}) AND queue = 2 AND due <= ? ORDER BY due ASC, id ASC LIMIT 1`,
-        [...ids, today]
+        `SELECT * FROM cards WHERE did IN (${reviewIds.map(() => '?').join(',')}) AND queue = 2 AND due <= ? ORDER BY due ASC, id ASC LIMIT 1`,
+        [...reviewIds, today]
       );
     }
 
     // 4. New cards (respecting daily new limit)
-    const newDone = this.getTodayCount(deck?.newToday, today);
-    if (!cardRow && newDone < (config.new.perDay ?? 20)) {
+    const newIds = this.decksWithinLimit(did, today, 'fresh');
+    if (!cardRow && newIds.length > 0) {
       const orderClause = config.new.order === 0 ? 'RANDOM()' : 'due ASC, id ASC';
       cardRow = await this.db.getFirst<Record<string, unknown>>(
-        `SELECT * FROM cards WHERE did IN (${placeholders}) AND queue = 0 ORDER BY ${orderClause} LIMIT 1`,
-        ids
+        `SELECT * FROM cards WHERE did IN (${newIds.map(() => '?').join(',')}) AND queue = 0 ORDER BY ${orderClause} LIMIT 1`,
+        newIds
       );
     }
 
@@ -1019,14 +1182,41 @@ export class AnkiRepository {
     }
 
     if (!cardRow) return null;
-    const card = this.mapCardRow(cardRow);
-    const note = await this.getNote(card.nid);
-    if (!note) return null;
-    const noteType = this.models[String(note.mid)];
-    const cardDeck = this.decks[String(card.did)] ?? this.decks['1'];
-    if (!noteType || !cardDeck) return null;
+    return this.withNote(this.mapCardRow(cardRow));
+  }
 
-    return { card, note, noteType, deck: cardDeck };
+  previewAnswers(card: AnkiCard, nowMs = Date.now()): SchedulePreview {
+    const today = this.getTodayDayIndex(nowMs);
+    const rollover = this.meta.conf.rollover ?? 4;
+    if (card.odid === 0) return previewRatings(card, this.getDeckConfigForDeck(card.did), nowMs, today, rollover);
+
+    // A borrowed card is scheduled by its home deck, from its real due date.
+    const home: AnkiCard = { ...card, did: card.odid, due: card.odue, odid: 0, odue: 0 };
+    const preview = previewRatings(home, this.getDeckConfigForDeck(card.odid), nowMs, today, rollover);
+    const reschedules = this.decks[String(card.did)]?.resched !== false;
+    const nowSec = Math.floor(nowMs / 1000);
+
+    for (const rating of [1, 2, 3, 4] as const) {
+      const option = preview[rating];
+      if (reschedules) {
+        const next = option.nextCard;
+        const stillLearning = next.queue === 1 || next.queue === 3;
+        if (stillLearning) option.nextCard = { ...next, did: card.did, odid: card.odid, odue: next.due };
+      } else {
+        const repeat = rating === 1;
+        preview[rating] = {
+          ...option,
+          intervalText: repeat ? 'Repeat' : 'Done',
+          nextCard: repeat
+            ? { ...card, mod: nowSec, usn: -1, due: card.queue === 1 ? nowSec : card.due + FILTERED_REPEAT_STEP }
+            : { ...home, mod: nowSec, usn: -1 },
+          revlogIvl: card.ivl,
+          revlogType: 3,
+          isLeech: false,
+        };
+      }
+    }
+    return preview;
   }
 
   async commitAnswer(params: {
@@ -1037,19 +1227,20 @@ export class AnkiRepository {
   }): Promise<{ updatedCard: AnkiCard; revlog: RevlogEntry; undo: UndoRecord; isLeech: boolean }> {
     const nowMs = params.nowMs ?? Date.now();
     const today = this.getTodayDayIndex(nowMs);
-    const config = this.getDeckConfigForDeck(params.card.did);
+    const config = this.getDeckConfigForDeck(params.card.odid || params.card.did);
     const { option, revlog } = answerCard(
       params.card,
       params.rating,
+      this.previewAnswers(params.card, nowMs),
       config,
       nowMs,
-      today,
       params.answerDurationMs
     );
 
-    const wasNew = params.card.queue === 0;
-    const wasReview = params.card.queue === 2;
-    const wasLearn = params.card.queue === 1 || params.card.queue === 3;
+    const onlyPreviewing = option.revlogType === 3;
+    const wasNew = !onlyPreviewing && params.card.queue === 0;
+    const wasReview = !onlyPreviewing && params.card.queue === 2;
+    const wasLearn = !onlyPreviewing && (params.card.queue === 1 || params.card.queue === 3);
     let leechTagAdded = false;
     const buriedSiblingIds: number[] = [];
 
@@ -1103,18 +1294,23 @@ export class AnkiRepository {
     });
 
     // Update deck daily counters
-    const deck = this.decks[String(params.card.did)];
+    const countedDeckId = params.card.odid || params.card.did;
+    const deck = this.decks[String(countedDeckId)];
     if (deck) {
-      if (wasNew) {
-        deck.newToday = [today, this.getTodayCount(deck.newToday, today) + 1];
-      } else if (wasReview) {
-        deck.revToday = [today, this.getTodayCount(deck.revToday, today) + 1];
-      } else if (wasLearn) {
-        deck.lrnToday = [today, this.getTodayCount(deck.lrnToday, today) + 1];
+      for (const d of [deck, ...this.getAncestors(deck)]) {
+        if (wasNew) {
+          d.newToday = [today, this.getTodayCount(d.newToday, today) + 1];
+        } else if (wasReview) {
+          d.revToday = [today, this.getTodayCount(d.revToday, today) + 1];
+        } else if (wasLearn) {
+          d.lrnToday = [today, this.getTodayCount(d.lrnToday, today) + 1];
+        }
+        d.timeToday = [today, this.getTodayCount(d.timeToday, today) + revlog.time];
+        d.mod = Math.floor(nowMs / 1000);
+        d.usn = -1;
       }
-      deck.timeToday = [today, this.getTodayCount(deck.timeToday, today) + revlog.time];
-      await this.saveMeta(false);
     }
+    await this.saveMeta();
 
     return {
       updatedCard: option.nextCard,
@@ -1123,7 +1319,7 @@ export class AnkiRepository {
       undo: {
         cardBefore: params.card,
         revlogId: revlog.id,
-        deckId: params.card.did,
+        deckId: countedDeckId,
         wasNew,
         wasReview,
         wasLearn,
@@ -1154,24 +1350,22 @@ export class AnkiRepository {
       }
 
       for (const sibId of record.buriedSiblingIds) {
-        await this.db.run(
-          `UPDATE cards SET queue = CASE type WHEN 0 THEN 0 WHEN 2 THEN 2 ELSE 1 END, usn = -1 WHERE id = ?`,
-          [sibId]
-        );
+        await this.db.run(`UPDATE cards SET queue = ${RESTORED_QUEUE_SQL}, usn = -1 WHERE id = ?`, [sibId]);
       }
     });
 
     const deck = this.decks[String(record.deckId)];
-    if (deck) {
-      if (record.wasNew && deck.newToday[0] === today && deck.newToday[1] > 0) {
-        deck.newToday[1]--;
-      } else if (record.wasReview && deck.revToday[0] === today && deck.revToday[1] > 0) {
-        deck.revToday[1]--;
-      } else if (record.wasLearn && deck.lrnToday[0] === today && deck.lrnToday[1] > 0) {
-        deck.lrnToday[1]--;
+    for (const d of deck ? [deck, ...this.getAncestors(deck)] : []) {
+      if (record.wasNew && d.newToday[0] === today && d.newToday[1] > 0) {
+        d.newToday[1]--;
+      } else if (record.wasReview && d.revToday[0] === today && d.revToday[1] > 0) {
+        d.revToday[1]--;
+      } else if (record.wasLearn && d.lrnToday[0] === today && d.lrnToday[1] > 0) {
+        d.lrnToday[1]--;
       }
-      await this.saveMeta(false);
+      d.usn = -1;
     }
+    await this.saveMeta();
   }
 
   // --- Card Reviewer Utility Actions ---
@@ -1182,6 +1376,7 @@ export class AnkiRepository {
       Math.floor(Date.now() / 1000),
       cid,
     ]);
+    await this.touch();
   }
 
   async toggleNoteMark(nid: number): Promise<boolean> {
@@ -1204,10 +1399,11 @@ export class AnkiRepository {
       ]);
     } else {
       await this.db.run(
-        `UPDATE cards SET queue = CASE type WHEN 0 THEN 0 WHEN 2 THEN 2 ELSE 1 END, mod = ?, usn = -1 WHERE id IN (${placeholders})`,
+        `UPDATE cards SET queue = ${RESTORED_QUEUE_SQL}, mod = ?, usn = -1 WHERE queue = -1 AND id IN (${placeholders})`,
         [nowSec, ...cids]
       );
     }
+    await this.touch();
   }
 
   async suspendNote(nid: number): Promise<void> {
@@ -1215,6 +1411,7 @@ export class AnkiRepository {
       Math.floor(Date.now() / 1000),
       nid,
     ]);
+    await this.touch();
   }
 
   async buryCard(cid: number): Promise<void> {
@@ -1222,6 +1419,7 @@ export class AnkiRepository {
       Math.floor(Date.now() / 1000),
       cid,
     ]);
+    await this.touch();
   }
 
   async buryNote(nid: number): Promise<void> {
@@ -1229,33 +1427,36 @@ export class AnkiRepository {
       Math.floor(Date.now() / 1000),
       nid,
     ]);
+    await this.touch();
   }
 
   async unburyDeck(did: number): Promise<void> {
     const ids = this.getDeckAndSubdeckIds(did);
     const placeholders = ids.map(() => '?').join(',');
     await this.db.run(
-      `UPDATE cards SET queue = CASE type WHEN 0 THEN 0 WHEN 2 THEN 2 ELSE 1 END, mod = ?, usn = -1
+      `UPDATE cards SET queue = ${RESTORED_QUEUE_SQL}, mod = ?, usn = -1
        WHERE did IN (${placeholders}) AND queue IN (-2, -3)`,
       [Math.floor(Date.now() / 1000), ...ids]
     );
+    await this.touch();
   }
 
   async moveCardsToDeck(cids: number[], targetDid: number): Promise<void> {
     if (cids.length === 0) return;
     const placeholders = cids.map(() => '?').join(',');
-    await this.db.run(`UPDATE cards SET did = ?, mod = ?, usn = -1 WHERE id IN (${placeholders})`, [
-      targetDid,
-      Math.floor(Date.now() / 1000),
-      ...cids,
-    ]);
+    await this.db.run(
+      `UPDATE cards SET did = ?, due = CASE WHEN odid > 0 THEN odue ELSE due END,
+                        odid = 0, odue = 0, mod = ?, usn = -1 WHERE id IN (${placeholders})`,
+      [targetDid, Math.floor(Date.now() / 1000), ...cids]
+    );
+    await this.touch();
   }
 
   async rescheduleDeckFsrs(did: number): Promise<number> {
     const ids = this.getDeckAndSubdeckIds(did);
     const placeholders = ids.map(() => '?').join(',');
     const cardRows = await this.db.getAll<Record<string, unknown>>(
-      `SELECT * FROM cards WHERE did IN (${placeholders}) AND type = 2`,
+      `SELECT * FROM cards WHERE did IN (${placeholders}) AND type = 2 AND odid = 0`,
       ids
     );
     const cards = cardRows.map((r) => this.mapCardRow(r));
@@ -1269,13 +1470,21 @@ export class AnkiRepository {
     const config = this.getDeckConfigForDeck(did);
     const nowMs = Date.now();
     const today = this.getTodayDayIndex(nowMs);
-    const updated = rescheduleCardsWithFsrs(cards, revlogsByCard, config, nowMs, today);
+    const updated = rescheduleCardsWithFsrs(
+      cards,
+      revlogsByCard,
+      config,
+      nowMs,
+      today,
+      this.meta.conf.rollover ?? 4
+    );
 
     await this.db.withTransaction(async () => {
       for (const c of updated) {
         await this.updateCardRow(c);
       }
     });
+    await this.touch();
     return updated.length;
   }
 
@@ -1328,7 +1537,7 @@ export class AnkiRepository {
         if (c.ivl >= 21) matureCards++;
         else youngCards++;
 
-        const offset = Math.max(0, c.due - today);
+        const offset = Math.max(0, (c.odid ? c.odue : c.due) - today);
         if (offset < 30) {
           const entry = forecastMap.get(offset)!;
           entry.count++;
@@ -1399,7 +1608,7 @@ export class AnkiRepository {
       const dateKey = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(dateObj.getDate()).padStart(2, '0')}`;
       const existing = dayStatsMap.get(dateKey) ?? {
         dateKey,
-        dayIndex: Math.floor((dayStartSec - this.meta.crt) / DAY_SECONDS),
+        dayIndex: dayIndexSince(this.meta.crt, r.id, rollover),
         reviews: 0,
         againCount: 0,
         goodCount: 0,
@@ -1432,21 +1641,18 @@ export class AnkiRepository {
 
     // Streaks
     let currentStreakDays = 0;
-    for (let i = heatmap.length - 1; i >= 0; i--) {
-      if (heatmap[i].reviews > 0) currentStreakDays++;
-      else if (i === heatmap.length - 1) continue; // allow today not yet studied
-      else break;
-    }
+    const studiedDays = Array.from(dayStatsMap.values(), (d) => d.dayIndex).sort((a, b) => a - b);
+    const studied = new Set(studiedDays);
+    // Today not being studied yet does not break the streak.
+    for (let day = studied.has(today) ? today : today - 1; studied.has(day); day--) currentStreakDays++;
 
     let longestStreakDays = 0;
     let running = 0;
-    for (const day of heatmap) {
-      if (day.reviews > 0) {
-        running++;
-        if (running > longestStreakDays) longestStreakDays = running;
-      } else {
-        running = 0;
-      }
+    let previousDay = NaN;
+    for (const dayIndex of studiedDays) {
+      running = dayIndex === previousDay + 1 ? running + 1 : 1;
+      previousDay = dayIndex;
+      longestStreakDays = Math.max(longestStreakDays, running);
     }
 
     const activeDays = Array.from(dayStatsMap.values()).filter((d) => d.reviews > 0).length;
@@ -1482,79 +1688,5 @@ export class AnkiRepository {
       avgStabilityDays: stabilityCount > 0 ? Math.round((stabilitySum / stabilityCount) * 10) / 10 : 0,
       avgDifficulty: diffCount > 0 ? Math.round((diffSum / diffCount) * 100) / 100 : 0,
     };
-  }
-
-  // --- Rich Starter Content ---
-
-  async seedStarterContent(): Promise<void> {
-    const medDeck = await this.ensureDeck(
-      'Starter::Medicine & Physiology',
-      'Cloze deletions, clinical vignettes, and FSRS-6 scheduling demo'
-    );
-    const jpDeck = await this.ensureDeck(
-      'Starter::Japanese Core',
-      'Furigana ruby rendering, type-in-answer, and kanji whiteboard practice'
-    );
-    const mathDeck = await this.ensureDeck(
-      'Starter::Physics & Math',
-      'LaTeX / KaTeX equations and conceptual proofs'
-    );
-
-    await this.addNote({
-      deckId: medDeck.id,
-      noteTypeId: DEFAULT_CLOZE_MODEL_ID,
-      fields: [
-        'In the {{c1::Frank-Starling}} mechanism, increased ventricular {{c2::end-diastolic volume (preload)}} stretches myocardial fibers and increases {{c3::stroke volume}}.',
-        'Operates on the ascending limb of the length-tension curve; fails in decompensated systolic heart failure.',
-      ],
-      tags: ['cardiology', 'high-yield'],
-    });
-
-    await this.addNote({
-      deckId: medDeck.id,
-      noteTypeId: DEFAULT_CLOZE_MODEL_ID,
-      fields: [
-        'Loop diuretics (e.g., furosemide) inhibit the {{c1::Na⁺-K⁺-2Cl⁻ cotransporter (NKCC2)}} in the {{c2::thick ascending limb}} of the loop of Henle.',
-        'Mnemonic: "Loops Lose Calcium" — abolishes lumen-positive potential needed for paracellular Ca²⁺ & Mg²⁺ reabsorption.',
-      ],
-      tags: ['pharmacology', 'renal'],
-    });
-
-    await this.addNote({
-      deckId: medDeck.id,
-      noteTypeId: DEFAULT_BASIC_MODEL_ID,
-      fields: [
-        '<b>Which cranial nerve exits the brainstem dorsally?</b><br><span style="font-size:15px;opacity:0.7">Clinical hint: patients tilt their head away from the affected side.</span>',
-        '<b>CN IV — Trochlear nerve</b><br>Innervates the superior oblique muscle (intorts, depresses in adduction). Longest intracranial course.',
-      ],
-      tags: ['neuroanatomy'],
-    });
-
-    await this.addNote({
-      deckId: jpDeck.id,
-      noteTypeId: DEFAULT_BASIC_MODEL_ID,
-      fields: [
-        '<div style="font-size:38px;margin-bottom:8px">記憶[きおく]</div><div style="font-size:15px;opacity:0.65">Try drawing the kanji with the Whiteboard button above!</div>',
-        '<b>Memory; recollection</b><br><span style="opacity:0.8">きおく (kioku)</span><br><br>例: 記憶[きおく]を辿[たど]る — to trace one\'s memory',
-      ],
-      tags: ['japanese', 'n3'],
-    });
-
-    await this.addNote({
-      deckId: jpDeck.id,
-      noteTypeId: DEFAULT_TYPE_MODEL_ID,
-      fields: ['Type the reading for <b>継続</b> (continuation):', 'けいぞく'],
-      tags: ['japanese', 'typing'],
-    });
-
-    await this.addNote({
-      deckId: mathDeck.id,
-      noteTypeId: DEFAULT_BASIC_MODEL_ID,
-      fields: [
-        'State the <b>FSRS Power Forgetting Curve</b> relating Retrievability \\(R\\), elapsed time \\(t\\), and Stability \\(S\\).',
-        '\\[R(t, S) = \\left(1 + \\text{factor} \\cdot \\frac{t}{S}\\right)^{-w_{20}}\\]<br>When \\(t = S\\), retrievability equals exactly <b>90%</b>.',
-      ],
-      tags: ['math', 'fsrs'],
-    });
   }
 }

@@ -5,6 +5,7 @@ import {
   idbHydrateMediaCache,
   idbListBackups,
   idbListMediaFiles,
+  idbReadBackup,
   idbReadMediaFile,
   idbSaveBackup,
   idbSaveMediaFile,
@@ -88,6 +89,11 @@ export function createPlatformMediaCallbacks(): MediaStoreCallbacks {
   };
 }
 
+// Names are kardo-backup-<label>-<yyyy-mm-ddThh-mm-ss>.colpkg
+function backupStamp(name: string): string {
+  return name.slice(-'yyyy-mm-ddThh-mm-ss.colpkg'.length);
+}
+
 export async function saveAutoBackup(bytes: Uint8Array, label = 'auto'): Promise<string> {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const name = `kardo-backup-${label}-${stamp}.colpkg`;
@@ -109,7 +115,7 @@ export async function saveAutoBackup(bytes: Uint8Array, label = 'auto'): Promise
   const existing = dir
     .list()
     .filter((f) => f.name.endsWith('.colpkg'))
-    .sort((a, b) => b.name.localeCompare(a.name));
+    .sort((a, b) => backupStamp(b.name).localeCompare(backupStamp(a.name)));
   for (const old of existing.slice(10)) {
     try {
       old.delete();
@@ -119,6 +125,16 @@ export async function saveAutoBackup(bytes: Uint8Array, label = 'auto'): Promise
   }
 
   return file.uri;
+}
+
+export async function readAutoBackup(name: string): Promise<Uint8Array> {
+  if (Platform.OS === 'web') {
+    const bytes = (await idbReadBackup(name)) ?? memoryBackups.get(name)?.bytes;
+    if (!bytes) throw new Error('This backup is no longer on the device.');
+    return bytes;
+  }
+  const { Directory, File, Paths } = await import('expo-file-system');
+  return await new File(new Directory(Paths.document, 'backups'), name).bytes();
 }
 
 export async function listAutoBackups(): Promise<{ name: string; uri: string }[]> {
@@ -137,7 +153,7 @@ export async function listAutoBackups(): Promise<{ name: string; uri: string }[]
   return dir
     .list()
     .filter((f) => f.name.endsWith('.colpkg'))
-    .sort((a, b) => b.name.localeCompare(a.name))
+    .sort((a, b) => backupStamp(b.name).localeCompare(backupStamp(a.name)))
     .map((f) => ({ name: f.name, uri: f.uri }));
 }
 

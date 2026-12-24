@@ -4,6 +4,7 @@ import {
   FSRS6_MODEL_BOUNDS,
   migrateFSRS6Parameters,
 } from 'ts-fsrs/models/fsrs-6';
+import { normalizeStartOfDay } from '../database/repository';
 import type {
   AnkiCard,
   DeckConfig,
@@ -17,6 +18,18 @@ import type {
 } from '../types';
 
 const DAY_SECONDS = 86400;
+
+function lastReviewMs(data: FsrsCardData): number | null {
+  if (data.lrt) return data.lrt * 1000;
+  return data.l || null;
+}
+
+/** FSRS counts whole study days: 0 selects its same-day formula, which fractions would miss. */
+function studyDaysBetween(fromMs: number, toMs: number, rolloverHour: number): number {
+  const from = normalizeStartOfDay(fromMs, rolloverHour);
+  const to = normalizeStartOfDay(toMs, rolloverHour);
+  return Math.max(0, Math.round((to - from) / DAY_SECONDS));
+}
 
 export function parseFsrsData(dataStr: string): FsrsCardData {
   if (!dataStr || dataStr === '{}') return {};
@@ -61,7 +74,7 @@ export function createFsrsAlgorithm(config: DeckConfig): FSRS6Algorithm {
 export function computeRetrievability(card: AnkiCard, config: DeckConfig, nowMs: number): number | null {
   const data = parseFsrsData(card.data);
   if (typeof data.s !== 'number' || data.s <= 0) return null;
-  const lastMs = data.l ?? card.mod * 1000;
+  const lastMs = lastReviewMs(data) ?? card.mod * 1000;
   const elapsedDays = Math.max(0, (nowMs - lastMs) / (DAY_SECONDS * 1000));
   const algo = createFsrsAlgorithm(config);
   return algo.forgetting_curve(elapsedDays, data.s);
@@ -344,7 +357,8 @@ function scheduleFsrsOption(
   rating: Rating,
   config: DeckConfig,
   nowMs: number,
-  todayDayIndex: number
+  todayDayIndex: number,
+  rolloverHour: number
 ): ScheduleOption {
   const nowSec = Math.floor(nowMs / 1000);
   const algo = createFsrsAlgorithm(config);
@@ -357,8 +371,9 @@ function scheduleFsrsOption(
 
   let elapsedDays = 0;
   if (hasMemoryState) {
-    if (typeof existingData.l === 'number' && existingData.l > 0) {
-      elapsedDays = Math.max(0, (nowMs - existingData.l) / (DAY_SECONDS * 1000));
+    const lastMs = lastReviewMs(existingData);
+    if (lastMs) {
+      elapsedDays = studyDaysBetween(lastMs, nowMs, rolloverHour);
     } else if (card.type === 2 && card.ivl > 0) {
       elapsedDays = Math.max(0, card.ivl + (todayDayIndex - card.due));
     }
@@ -371,7 +386,7 @@ function scheduleFsrsOption(
     s: Number(nextState.stability.toFixed(4)),
     d: Number(nextState.difficulty.toFixed(4)),
     dr: desiredRetention,
-    l: nowMs,
+    lrt: nowSec,
   };
 
   const next: AnkiCard = {
@@ -537,13 +552,14 @@ export function previewRatings(
   card: AnkiCard,
   config: DeckConfig,
   nowMs: number,
-  todayDayIndex: number
+  todayDayIndex: number,
+  rolloverHour = 4
 ): SchedulePreview {
   const fn = config.fsrs.enabled ? scheduleFsrsOption : scheduleSm2Option;
-  const r1 = fn(card, 1, config, nowMs, todayDayIndex);
-  const r2 = fn(card, 2, config, nowMs, todayDayIndex);
-  const r3 = fn(card, 3, config, nowMs, todayDayIndex);
-  const r4 = fn(card, 4, config, nowMs, todayDayIndex);
+  const r1 = fn(card, 1, config, nowMs, todayDayIndex, rolloverHour);
+  const r2 = fn(card, 2, config, nowMs, todayDayIndex, rolloverHour);
+  const r3 = fn(card, 3, config, nowMs, todayDayIndex, rolloverHour);
+  const r4 = fn(card, 4, config, nowMs, todayDayIndex, rolloverHour);
 
   // Enforce monotonic positive day intervals for review cards (Hard <= Good < Easy when FSRS is active)
   if (card.type === 2 && config.fsrs.enabled) {
@@ -567,15 +583,14 @@ export function previewRatings(
 export function answerCard(
   card: AnkiCard,
   rating: Rating,
+  preview: SchedulePreview,
   config: DeckConfig,
   nowMs: number,
-  todayDayIndex: number,
   answerDurationMs: number
 ): {
   option: ScheduleOption;
   revlog: RevlogEntry;
 } {
-  const preview = previewRatings(card, config, nowMs, todayDayIndex);
   const option = preview[rating];
   const cappedTime = Math.max(100, Math.min(answerDurationMs, (config.maxTaken || 60) * 1000));
 
@@ -599,7 +614,8 @@ export function rescheduleCardsWithFsrs(
   revlogsByCard: Map<number, RevlogEntry[]>,
   config: DeckConfig,
   nowMs: number,
-  todayDayIndex: number
+  todayDayIndex: number,
+  rolloverHour: number
 ): AnkiCard[] {
   const algo = createFsrsAlgorithm(config);
   const desiredRetention = Math.min(0.97, Math.max(0.7, config.fsrs.desiredRetention || 0.9));
@@ -609,7 +625,10 @@ export function rescheduleCardsWithFsrs(
 
   for (const card of cards) {
     if (card.type !== 2) continue;
-    const logs = (revlogsByCard.get(card.id) ?? []).slice().sort((a, b) => a.id - b.id);
+    // Previews in a filtered deck and manual edits never changed the memory state.
+    const logs = (revlogsByCard.get(card.id) ?? [])
+      .filter((log) => log.type < 3 && log.ease > 0)
+      .sort((a, b) => a.id - b.id);
     if (logs.length === 0) continue;
 
     let state: { stability: number; difficulty: number } | null = null;
@@ -617,7 +636,7 @@ export function rescheduleCardsWithFsrs(
 
     for (let i = 0; i < logs.length; i++) {
       const log = logs[i];
-      const elapsed = i === 0 ? 0 : Math.max(0, (log.id - lastTs) / (DAY_SECONDS * 1000));
+      const elapsed = i === 0 ? 0 : studyDaysBetween(lastTs, log.id, rolloverHour);
       state = algo.next_state(state, elapsed, log.ease);
       lastTs = log.id;
     }
@@ -630,7 +649,7 @@ export function rescheduleCardsWithFsrs(
       maxIvl,
       config.fsrs.enableFuzz
     );
-    const daysSinceLast = Math.floor((nowMs - lastTs) / (DAY_SECONDS * 1000));
+    const daysSinceLast = studyDaysBetween(lastTs, nowMs, rolloverHour);
     const newDue = Math.max(todayDayIndex - 365, todayDayIndex - daysSinceLast + newIvl);
 
     updated.push({
@@ -643,7 +662,7 @@ export function rescheduleCardsWithFsrs(
         s: Number(state.stability.toFixed(4)),
         d: Number(state.difficulty.toFixed(4)),
         dr: desiredRetention,
-        l: lastTs,
+        lrt: Math.floor(lastTs / 1000),
       }),
     });
   }

@@ -252,6 +252,16 @@ export async function idbSaveBackup(backup: StoredBackup): Promise<void> {
   }
 }
 
+export async function idbReadBackup(name: string): Promise<Uint8Array | null> {
+  const db = await openIdb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    const req = db.transaction(STORE_BACKUPS, 'readonly').objectStore(STORE_BACKUPS).get(name);
+    req.onsuccess = () => resolve((req.result as StoredBackup | undefined)?.bytes ?? null);
+    req.onerror = () => resolve(null);
+  });
+}
+
 export async function idbListBackups(): Promise<{ name: string; createdAt: number }[]> {
   const db = await openIdb();
   if (!db) return [];

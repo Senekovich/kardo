@@ -1,10 +1,12 @@
 import type { Database as SqlJsDatabase, SqlJsStatic } from 'sql.js';
 import { idbLoadCollectionBytes, idbSaveCollectionBytes } from '../storage/webIndexedDb';
 import type { SqlDriver, SqlParam } from './driver.types';
+import { withoutWalHeader } from './journalMode';
 
 export type { SqlDriver, SqlParam } from './driver.types';
 
 const LEGACY_WEB_DB_STORAGE_KEY = 'kardo_web_sqlite_b64';
+const PERSIST_DELAY_MS = 200;
 
 let sqlJsPromise: Promise<SqlJsStatic> | null = null;
 
@@ -33,6 +35,7 @@ export class MemorySqliteDriver implements SqlDriver {
   private db: SqlJsDatabase;
   private onPersist?: (bytes: Uint8Array) => void;
   private inTx = false;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(db: SqlJsDatabase, onPersist?: (bytes: Uint8Array) => void) {
     this.db = db;
@@ -41,18 +44,22 @@ export class MemorySqliteDriver implements SqlDriver {
 
   static async create(initialBytes?: Uint8Array, onPersist?: (bytes: Uint8Array) => void): Promise<MemorySqliteDriver> {
     const SQL = await loadSqlJs();
-    const db = initialBytes ? new SQL.Database(initialBytes) : new SQL.Database();
+    const db = initialBytes ? new SQL.Database(withoutWalHeader(initialBytes)) : new SQL.Database();
     return new MemorySqliteDriver(db, onPersist);
   }
 
   private notifyPersist(): void {
-    if (this.onPersist && !this.inTx) {
-      try {
-        this.onPersist(this.db.export());
-      } catch {
-        // ignore persistence errors on closed db
-      }
-    }
+    if (!this.onPersist || this.inTx) return;
+    if (this.persistTimer) clearTimeout(this.persistTimer);
+    this.persistTimer = setTimeout(() => this.flush(), PERSIST_DELAY_MS);
+  }
+
+  /** Writes pending changes now. The end of a transaction schedules its own write. */
+  flush(): void {
+    if (!this.persistTimer || this.inTx) return;
+    clearTimeout(this.persistTimer);
+    this.persistTimer = null;
+    this.onPersist?.(this.db.export());
   }
 
   async exec(sql: string): Promise<void> {
@@ -160,23 +167,13 @@ export async function openPlatformCollectionDriver(): Promise<SqlDriver> {
     // non-fatal
   }
 
-  let flushTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingBytes: Uint8Array | null = null;
-
-  const schedulePersist = (bytes: Uint8Array) => {
-    pendingBytes = bytes;
-    if (flushTimer) clearTimeout(flushTimer);
-    flushTimer = setTimeout(() => {
-      const toSave = pendingBytes;
-      pendingBytes = null;
-      flushTimer = null;
-      if (toSave) {
-        void idbSaveCollectionBytes(toSave);
-      }
-    }, 120);
-  };
-
-  return await MemorySqliteDriver.create(initialBytes, schedulePersist);
+  const driver = await MemorySqliteDriver.create(initialBytes, (bytes) => void idbSaveCollectionBytes(bytes));
+  // iOS can discard a backgrounded PWA without further notice.
+  globalThis.document?.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') driver.flush();
+  });
+  globalThis.window?.addEventListener('pagehide', () => driver.flush());
+  return driver;
 }
 
 export async function openTempMemoryDriver(initialBytes?: Uint8Array): Promise<SqlDriver> {

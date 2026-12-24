@@ -2,8 +2,9 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as Linking from 'expo-linking';
 import * as Sharing from 'expo-sharing';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Platform, useColorScheme } from 'react-native';
-import { exportApkgBuffer, importApkgBuffer, type ApkgImportResult } from '@/core/apkg/codec';
+import { Platform, useColorScheme } from 'react-native';
+import { showAlert } from '@/components/AppAlert';
+import { exportApkgBuffer, importApkgBuffer, restoreBackupBuffer, type ApkgImportResult } from '@/core/apkg/codec';
 import { openPlatformCollectionDriver } from '@/core/database/driver';
 import { AnkiRepository } from '@/core/database/repository';
 import { DEFAULT_PREFERENCES } from '@/core/database/schema';
@@ -12,6 +13,7 @@ import {
   deleteSecureValue,
   getMediaDirectoryUri,
   getSecureValue,
+  readAutoBackup,
   saveAutoBackup,
   saveSecureValue,
 } from '@/core/storage/mediaAndBackups';
@@ -26,9 +28,13 @@ import { resolveTheme, type ThemePalette } from '@/theme/tokens';
 
 const SECURE_HOST_KEY = 'sync_host_key';
 const SECURE_ENDPOINT = 'sync_endpoint';
+export const WEB_SYNC_BLOCKED =
+  'The browser could not reach this server. AnkiWeb does not accept connections from web apps, so syncing with it needs the installed iPhone app. You can still move decks with .apkg and .colpkg files.';
 
 interface CollectionContextValue {
   ready: boolean;
+  initError: string | null;
+  retryInit: () => void;
   repo: AnkiRepository | null;
   theme: ThemePalette;
   preferences: AppPreferences;
@@ -41,6 +47,7 @@ interface CollectionContextValue {
   importApkgFromPicker: (preserveScheduling?: boolean) => Promise<ApkgImportResult | null>;
   importApkgFromUri: (uri: string, preserveScheduling?: boolean) => Promise<ApkgImportResult | null>;
   exportDeckApkg: (deckId?: number, deckName?: string, includeScheduling?: boolean) => Promise<void>;
+  restoreBackup: (name: string) => Promise<void>;
   isSyncing: boolean;
   syncProgress: SyncProgressEvent | null;
   isSyncLoggedIn: boolean;
@@ -54,6 +61,8 @@ const CollectionContext = createContext<CollectionContextValue | null>(null);
 export function CollectionProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const [ready, setReady] = useState(false);
+  const [initError, setInitError] = useState<string | null>(null);
+  const [initAttempt, setInitAttempt] = useState(0);
   const [repo, setRepo] = useState<AnkiRepository | null>(null);
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFERENCES);
   const [deckTree, setDeckTree] = useState<DeckTreeNode[]>([]);
@@ -66,7 +75,6 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
 
   const repoRef = useRef<AnkiRepository | null>(null);
   const prefsRef = useRef<AppPreferences>(DEFAULT_PREFERENCES);
-  prefsRef.current = preferences;
 
   const theme = useMemo(
     () => resolveTheme(preferences.themeMode, systemScheme),
@@ -95,7 +103,7 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
         const driver = await openPlatformCollectionDriver();
 
         const instance = new AnkiRepository(driver);
-        await instance.init(true);
+        await instance.init();
         const prefs = await instance.getPreferences();
         const mediaUri = await getMediaDirectoryUri();
         const savedKey = await getSecureValue(SECURE_HOST_KEY);
@@ -103,6 +111,7 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
         if (!mounted) return;
         repoRef.current = instance;
         setRepo(instance);
+        prefsRef.current = prefs;
         setPreferences(prefs);
         setMediaDirUri(mediaUri);
         setIsSyncLoggedIn(Boolean(savedKey));
@@ -110,13 +119,19 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
         setReady(true);
       } catch (err) {
         console.error('Failed to initialize Kardo collection:', err);
+        if (mounted) setInitError(err instanceof Error ? err.message : String(err));
       }
     })();
 
     return () => {
       mounted = false;
     };
-  }, [refreshRepoData]);
+  }, [refreshRepoData, initAttempt]);
+
+  const retryInit = useCallback(() => {
+    setInitError(null);
+    setInitAttempt((n) => n + 1);
+  }, []);
 
   const updatePreferences = useCallback(async (patch: Partial<AppPreferences>) => {
     const merged: AppPreferences = {
@@ -125,6 +140,7 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
       gestures: { ...prefsRef.current.gestures, ...(patch.gestures ?? {}) },
       sync: { ...prefsRef.current.sync, ...(patch.sync ?? {}) },
     };
+    prefsRef.current = merged;
     setPreferences(merged);
     if (repoRef.current) {
       await repoRef.current.savePreferences(merged);
@@ -153,7 +169,7 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
         return result;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to import package';
-        Alert.alert('Import Failed', msg);
+        showAlert('Import Failed', msg);
         return null;
       }
     },
@@ -169,7 +185,7 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
         const isColpkg = /\.colpkg$/i.test(url);
         const res = await importApkgFromUri(url, isColpkg);
         if (res) {
-          Alert.alert(
+          showAlert(
             'Deck Imported',
             `Added ${res.notesImported} notes (${res.cardsImported} cards) and ${res.mediaFilesImported} media files.`
           );
@@ -209,7 +225,7 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
           mediaCallbacks: createPlatformMediaCallbacks(),
         });
         const ext = typeof deckId === 'number' ? 'apkg' : 'colpkg';
-        const safeName = (deckName || 'kardo-collection').replace(/[^a-zA-Z0-9_-]+/g, '_');
+        const safeName = (deckName || 'kardo-collection').replace(/[\\/:*?"<>|\s]+/g, '_');
         const filename = `${safeName}.${ext}`;
 
         if (Platform.OS === 'web') {
@@ -219,7 +235,8 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
           a.href = url;
           a.download = filename;
           a.click();
-          URL.revokeObjectURL(url);
+          // Safari reads the blob after click() returns.
+          setTimeout(() => URL.revokeObjectURL(url), 60_000);
           return;
         }
 
@@ -232,13 +249,31 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
             dialogTitle: `Share ${filename}`,
           });
         } else {
-          Alert.alert('Exported', `Saved ${filename} to app storage.`);
+          showAlert('Exported', `Saved ${filename} to app storage.`);
         }
       } catch (err) {
-        Alert.alert('Export Failed', err instanceof Error ? err.message : 'Unable to export deck');
+        showAlert('Export Failed', err instanceof Error ? err.message : 'Unable to export deck');
       }
     },
     []
+  );
+
+  const restoreBackup = useCallback(
+    async (name: string) => {
+      if (!repoRef.current) return;
+      try {
+        await saveAutoBackup(
+          await exportApkgBuffer(repoRef.current, { mediaCallbacks: createPlatformMediaCallbacks() }),
+          'prerestore'
+        );
+        await restoreBackupBuffer(repoRef.current, await readAutoBackup(name), createPlatformMediaCallbacks());
+        await refreshRepoData(repoRef.current);
+        showAlert('Backup restored', 'The collection you had before was saved as a new backup.');
+      } catch (err) {
+        showAlert('Restore failed', err instanceof Error ? err.message : 'Unable to read this backup');
+      }
+    },
+    [refreshRepoData]
   );
 
   const loginSync = useCallback(
@@ -273,7 +308,7 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
       if (!repoRef.current || isSyncing) return null;
       const hostKey = await getSecureValue(SECURE_HOST_KEY);
       if (!hostKey) {
-        Alert.alert('Sync Not Configured', 'Sign in to AnkiWeb or your self-hosted sync server in Settings first.');
+        showAlert('Sync Not Configured', 'Sign in to AnkiWeb or your self-hosted sync server in Settings first.');
         return null;
       }
       const endpoint = (await getSecureValue(SECURE_ENDPOINT)) || prefsRef.current.sync.serverUrl;
@@ -306,7 +341,10 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
         }
         return result;
       } catch (err) {
-        Alert.alert('Sync Error', err instanceof Error ? err.message : 'Unable to sync right now.');
+        const message = err instanceof Error ? err.message : 'Unable to sync right now.';
+        // Browsers report a server without CORS headers, such as AnkiWeb, as a plain TypeError.
+        const blocked = Platform.OS === 'web' && err instanceof TypeError;
+        showAlert('Sync failed', blocked ? WEB_SYNC_BLOCKED : message);
         return null;
       } finally {
         setIsSyncing(false);
@@ -319,6 +357,8 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
   const value = useMemo<CollectionContextValue>(
     () => ({
       ready,
+      initError,
+      retryInit,
       repo,
       theme,
       preferences,
@@ -331,6 +371,7 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
       importApkgFromPicker,
       importApkgFromUri,
       exportDeckApkg,
+      restoreBackup,
       isSyncing,
       syncProgress,
       isSyncLoggedIn,
@@ -340,6 +381,8 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
     }),
     [
       ready,
+      initError,
+      retryInit,
       repo,
       theme,
       preferences,
@@ -352,6 +395,7 @@ export function CollectionProvider({ children }: { children: React.ReactNode }) 
       importApkgFromPicker,
       importApkgFromUri,
       exportDeckApkg,
+      restoreBackup,
       isSyncing,
       syncProgress,
       isSyncLoggedIn,

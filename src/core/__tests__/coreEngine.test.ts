@@ -1,24 +1,25 @@
 import { gzipSync, strToU8, unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import { decodeAnki21bMediaProtobuf, exportApkgBuffer, importApkgBuffer } from '../apkg/codec';
+import { decodeAnki21bMediaProtobuf, exportApkgBuffer, importApkgBuffer, restoreBackupBuffer } from '../apkg/codec';
 import { MemorySqliteDriver } from '../database/driver';
-import { AnkiRepository } from '../database/repository';
+import { AnkiRepository, generateUniqueId } from '../database/repository';
 import { DEFAULT_BASIC_MODEL_ID, DEFAULT_CLOZE_MODEL_ID, DEFAULT_TYPE_MODEL_ID } from '../database/schema';
 import { computeTypeDiffHtml, renderCard, renderCloze, renderFurigana } from '../renderer/cardRenderer';
 import { UndoStack, formatInterval, previewRatings } from '../scheduler/scheduler';
 import { filterCardsByAnkiQuery } from '../search/queryParser';
 import { AnkiSyncClient } from '../sync/ankiSyncClient';
+import { seedSampleDecks } from './sampleDecks';
 
-async function createTestRepo(seed = false): Promise<AnkiRepository> {
+async function createTestRepo(): Promise<AnkiRepository> {
   const driver = await MemorySqliteDriver.create();
   const repo = new AnkiRepository(driver);
-  await repo.init(seed);
+  await repo.init();
   return repo;
 }
 
 describe('FSRS-6 & Anki v3 SM-2 Scheduler', () => {
   it('computes realistic FSRS-6 intervals and persists stability/difficulty in card.data', async () => {
-    const repo = await createTestRepo(false);
+    const repo = await createTestRepo();
     const deck = await repo.ensureDeck('Biochemistry');
     const { cards } = await repo.addNote({
       deckId: deck.id,
@@ -67,7 +68,7 @@ describe('FSRS-6 & Anki v3 SM-2 Scheduler', () => {
   });
 
   it('supports Anki v3 SM-2 scheduler with lapse leech detection', async () => {
-    const repo = await createTestRepo(false);
+    const repo = await createTestRepo();
     const deck = await repo.ensureDeck('SM2 Test');
     const cfg = repo.getDeckConfigForDeck(deck.id);
     cfg.fsrs.enabled = false;
@@ -131,7 +132,7 @@ describe('Card Renderer (Mustache, Cloze, Furigana, Type-Diff, Audio)', () => {
   });
 
   it('extracts [sound:...] clips and renders interactive audio pills & type inputs', async () => {
-    const repo = await createTestRepo(false);
+    const repo = await createTestRepo();
     const deck = await repo.ensureDeck('AudioDeck');
     const { note, cards } = await repo.addNote({
       deckId: deck.id,
@@ -159,7 +160,8 @@ describe('Card Renderer (Mustache, Cloze, Furigana, Type-Diff, Audio)', () => {
 
 describe('Anki Query Search Parser', () => {
   it('filters cards by deck, tag, is:state, flag, prop, negation, and OR', async () => {
-    const repo = await createTestRepo(true);
+    const repo = await createTestRepo();
+    await seedSampleDecks(repo);
     const all = await repo.getAllCardsWithNotes();
     const ctx = { todayDayIndex: repo.getTodayDayIndex(), nowSec: Math.floor(Date.now() / 1000) };
 
@@ -184,7 +186,7 @@ describe('Anki Query Search Parser', () => {
 
 describe('.apkg / .colpkg Bidirectional Codec & .anki21b Protobuf Media', () => {
   it('round-trips a deck with Cloze cards, scheduling, and media files through .apkg', async () => {
-    const sourceRepo = await createTestRepo(false);
+    const sourceRepo = await createTestRepo();
     const deck = await sourceRepo.ensureDeck('Peers::Organic Chemistry');
     const { cards } = await sourceRepo.addNote({
       deckId: deck.id,
@@ -218,7 +220,7 @@ describe('.apkg / .colpkg Bidirectional Codec & .anki21b Protobuf Media', () => 
     expect(unzipped['media']).toBeDefined();
 
     // Import into a brand new empty collection
-    const targetRepo = await createTestRepo(false);
+    const targetRepo = await createTestRepo();
     const importedMedia = new Map<string, Uint8Array>();
 
     const summary = await importApkgBuffer(targetRepo, apkgBytes, {
@@ -252,9 +254,9 @@ describe('.apkg / .colpkg Bidirectional Codec & .anki21b Protobuf Media', () => 
   });
 });
 
-describe('Anki Sync v11 Protocol Client', () => {
+describe('Anki sync client', () => {
   it('logs in, exchanges incremental chunks, and marks local entities clean', async () => {
-    const repo = await createTestRepo(false);
+    const repo = await createTestRepo();
     const deck = await repo.ensureDeck('SyncDeck');
     await repo.addNote({
       deckId: deck.id,
@@ -267,10 +269,11 @@ describe('Anki Sync v11 Protocol Client', () => {
     await repo.reloadMeta();
 
     const calledEndpoints: string[] = [];
-    const mockFetch: typeof fetch = async (input) => {
+    const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
       const endpoint = url.split('/').slice(-2).join('/');
       calledEndpoints.push(endpoint);
+      expect(new Headers(init?.headers).get('Content-Type')).toContain('multipart/form-data');
 
       const respond = (obj: unknown) =>
         new Response(gzipSync(strToU8(JSON.stringify(obj))), {
@@ -281,11 +284,11 @@ describe('Anki Sync v11 Protocol Client', () => {
       if (endpoint === 'sync/hostKey') return respond({ key: 'secret_host_key', endpoint: 'https://sync2.example.com/' });
       if (endpoint === 'sync/meta') return respond({ scm: 123456, ts: 1000, mod: 999999, usn: 2, musn: 0, cont: true });
       if (endpoint === 'sync/start') return respond({ cards: [], notes: [], decks: [] });
+      if (endpoint === 'sync/finish') return respond(1_700_000_000_000);
       if (endpoint === 'sync/applyChanges') return respond({ models: [], decks: [[], []] });
       if (endpoint === 'sync/chunk') return respond({ done: true, notes: [], cards: [], revlog: [] });
       if (endpoint === 'sync/applyChunk') return respond({});
       if (endpoint === 'sync/sanityCheck2') return respond({ status: 'ok' });
-      if (endpoint === 'sync/finish') return respond({});
       return respond({});
     };
 
@@ -309,5 +312,79 @@ describe('Anki Sync v11 Protocol Client', () => {
     // Verify dirty notes/cards were stamped with newUsn=3
     const dirtyNotes = await repo.db.getFirst<{ c: number }>('SELECT COUNT(*) as c FROM notes WHERE usn = -1');
     expect(Number(dirtyNotes?.c)).toBe(0);
+  });
+});
+
+describe('Regressions', () => {
+  it('keeps ids unique when many notes are added in the same millisecond', () => {
+    const ids = Array.from({ length: 5000 }, () => generateUniqueId(1_700_000_000_000));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('starts empty, with only the default deck', async () => {
+    const repo = await createTestRepo();
+    expect(repo.getDecks().map((d) => d.id)).toEqual([1]);
+    expect(await repo.getAllCardsWithNotes()).toEqual([]);
+  });
+
+  it('refuses to rename a deck onto another deck or into itself', async () => {
+    const repo = await createTestRepo();
+    const a = await repo.ensureDeck('A');
+    await repo.ensureDeck('B');
+    await expect(repo.renameDeck(a.id, 'B')).rejects.toThrow();
+    await expect(repo.renameDeck(a.id, 'A::Inner')).rejects.toThrow();
+  });
+
+  it('returns borrowed cards when a filtered deck is deleted', async () => {
+    const repo = await createTestRepo();
+    const home = await repo.ensureDeck('Home');
+    const { cards } = await repo.addNote({ deckId: home.id, noteTypeId: DEFAULT_BASIC_MODEL_ID, fields: ['q', 'a'] });
+    const cram = await repo.createFilteredDeck('Cram', [cards[0].id], false);
+    expect((await repo.getCard(cards[0].id))?.did).toBe(cram.id);
+    await repo.deleteDeck(cram.id);
+    expect(await repo.getCard(cards[0].id)).toMatchObject({ did: home.id, odid: 0, due: cards[0].due });
+  });
+
+  it('counts a parent deck limit across its subdecks', async () => {
+    const repo = await createTestRepo();
+    const parent = await repo.ensureDeck('P');
+    const childIds = [(await repo.ensureDeck('P::1')).id, (await repo.ensureDeck('P::2')).id];
+    const conf = repo.getDeckConfigForDeck(parent.id);
+    await repo.saveDeckConfig({ ...conf, new: { ...conf.new, perDay: 3 } });
+    for (const deckId of childIds) {
+      for (let i = 0; i < 3; i++) {
+        await repo.addNote({ deckId, noteTypeId: DEFAULT_BASIC_MODEL_ID, fields: [`${deckId}-${i}`, 'a'] });
+      }
+    }
+    expect((await repo.getDeckCounts(parent.id)).newCount).toBe(3);
+  });
+
+  it('renders the same card to the same HTML and keeps $ signs from the front', async () => {
+    const repo = await createTestRepo();
+    const deck = await repo.ensureDeck('R');
+    const { cards } = await repo.addNote({
+      deckId: deck.id,
+      noteTypeId: DEFAULT_BASIC_MODEL_ID,
+      fields: ["costs $$ and $' each", '[sound:back.mp3]'],
+    });
+    const item = (await repo.getCardWithNote(cards[0].id))!;
+    const render = () => renderCard({ ...item, side: 'back', typedAnswer: '', isDark: false, isOled: false, fontScale: 1 });
+    expect(render().html).toBe(render().html);
+    expect(render().bodyHtml).toContain("$' each");
+    expect(render().autoplayFiles).toEqual(['back.mp3']);
+  });
+
+  it('restores a backup over newer changes', async () => {
+    const repo = await createTestRepo();
+    await seedSampleDecks(repo);
+    const before = await repo.getAllCardsWithNotes();
+    const media = { saveMediaFile: async () => {}, readMediaFile: async () => null, listMediaFiles: async () => [] };
+    const backup = await exportApkgBuffer(repo, { mediaCallbacks: media });
+    await repo.deleteDeck(repo.getDeckByName('Starter')!.id);
+    expect(await repo.getAllCardsWithNotes()).toEqual([]);
+    await restoreBackupBuffer(repo, backup, media);
+    const ids = (items: typeof before) => items.map((i) => i.card.id).sort();
+    expect(ids(await repo.getAllCardsWithNotes())).toEqual(ids(before));
+    expect(repo.getDeckByName('Starter::Japanese Core')).toBeDefined();
   });
 });

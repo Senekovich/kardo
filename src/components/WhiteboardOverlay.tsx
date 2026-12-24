@@ -1,6 +1,6 @@
 import { Eraser, Undo2, X } from 'lucide-react-native';
-import React, { useMemo, useRef, useState } from 'react';
-import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { FONTS, type ThemePalette } from '@/theme/tokens';
 
@@ -44,48 +44,31 @@ export function WhiteboardOverlay({ visible, theme, onClose }: WhiteboardOverlay
   const [colorIdx, setColorIdx] = useState(0);
   const [strokeWidth, setStrokeWidth] = useState(3.5);
 
-  const colorRef = useRef(palette[0]);
-  colorRef.current = palette[colorIdx] ?? palette[0];
-  const widthRef = useRef(strokeWidth);
-  widthRef.current = strokeWidth;
   const activeRef = useRef<Stroke | null>(null);
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: (evt) => {
-          const { locationX, locationY } = evt.nativeEvent;
-          const next: Stroke = {
-            color: colorRef.current,
-            width: widthRef.current,
-            points: [{ x: locationX, y: locationY }],
-          };
-          activeRef.current = next;
-          setActiveStroke(next);
-        },
-        onPanResponderMove: (evt) => {
-          const { locationX, locationY } = evt.nativeEvent;
-          if (!activeRef.current) return;
-          const updated: Stroke = {
-            ...activeRef.current,
-            points: [...activeRef.current.points, { x: locationX, y: locationY }],
-          };
-          activeRef.current = updated;
-          setActiveStroke(updated);
-        },
-        onPanResponderRelease: () => {
-          if (activeRef.current) {
-            const committed = activeRef.current;
-            setStrokes((prev) => [...prev, committed]);
-            activeRef.current = null;
-            setActiveStroke(null);
-          }
-        },
-      }),
-    []
-  );
+  const startStroke = (evt: GestureResponderEvent) => {
+    const { locationX, locationY } = evt.nativeEvent;
+    activeRef.current = { color: palette[colorIdx], width: strokeWidth, points: [{ x: locationX, y: locationY }] };
+    setActiveStroke(activeRef.current);
+  };
+
+  const extendStroke = (evt: GestureResponderEvent) => {
+    if (!activeRef.current) return;
+    const { locationX, locationY } = evt.nativeEvent;
+    activeRef.current = {
+      ...activeRef.current,
+      points: [...activeRef.current.points, { x: locationX, y: locationY }],
+    };
+    setActiveStroke(activeRef.current);
+  };
+
+  const endStroke = () => {
+    const finished = activeRef.current;
+    if (!finished) return;
+    setStrokes((prev) => [...prev, finished]);
+    activeRef.current = null;
+    setActiveStroke(null);
+  };
 
   if (!visible) return null;
 
@@ -96,9 +79,13 @@ export function WhiteboardOverlay({ visible, theme, onClose }: WhiteboardOverlay
           styles.canvas,
           { backgroundColor: theme.isDark ? 'rgba(0,0,0,0.22)' : 'rgba(250,247,242,0.25)' },
         ]}
-        {...panResponder.panHandlers}
+        onStartShouldSetResponder={() => true}
+        onResponderGrant={startStroke}
+        onResponderMove={extendStroke}
+        onResponderRelease={endStroke}
+        onResponderTerminate={endStroke}
       >
-        <Svg style={StyleSheet.absoluteFill}>
+        <Svg width="100%" height="100%" pointerEvents="none" style={StyleSheet.absoluteFill}>
           {strokes.map((stroke, idx) => (
             <Path
               key={idx}
@@ -136,27 +123,27 @@ export function WhiteboardOverlay({ visible, theme, onClose }: WhiteboardOverlay
           {palette.map((c, idx) => (
             <Pressable
               key={c}
+              accessibilityRole="button"
               accessibilityLabel={`Pen ${['blue', 'red', 'green', 'amber', 'ink'][idx]}`}
               accessibilityState={{ selected: colorIdx === idx }}
-              hitSlop={3}
               onPress={() => setColorIdx(idx)}
-              style={[
-                styles.swatch,
-                { backgroundColor: c },
-                colorIdx === idx && { borderColor: theme.text, borderWidth: 2.5, transform: [{ scale: 1.1 }] },
-              ]}
-            />
+              style={[styles.swatchButton, { borderColor: colorIdx === idx ? c : 'transparent' }]}
+            >
+              <View style={[styles.swatch, { backgroundColor: c }]} />
+            </Pressable>
           ))}
         </View>
 
         <View style={styles.toolActions}>
           <Pressable
+            accessibilityRole="button"
             onPress={() => setStrokeWidth((w) => (w === 3.5 ? 6.5 : 3.5))}
             style={[styles.toolBtn, { backgroundColor: theme.surfaceMuted }]}
           >
             <Text style={[styles.widthText, { color: theme.text }]}>{strokeWidth === 3.5 ? 'Fine' : 'Bold'}</Text>
           </Pressable>
           <Pressable
+            accessibilityRole="button"
             accessibilityLabel="Undo stroke"
             onPress={() => setStrokes((prev) => prev.slice(0, -1))}
             style={[styles.toolBtn, { backgroundColor: theme.surfaceMuted }]}
@@ -164,6 +151,7 @@ export function WhiteboardOverlay({ visible, theme, onClose }: WhiteboardOverlay
             <Undo2 size={16} color={theme.text} />
           </Pressable>
           <Pressable
+            accessibilityRole="button"
             accessibilityLabel="Clear drawing"
             onPress={() => setStrokes([])}
             style={[styles.toolBtn, { backgroundColor: theme.surfaceMuted }]}
@@ -171,6 +159,7 @@ export function WhiteboardOverlay({ visible, theme, onClose }: WhiteboardOverlay
             <Eraser size={16} color={theme.text} />
           </Pressable>
           <Pressable
+            accessibilityRole="button"
             accessibilityLabel="Close whiteboard"
             onPress={onClose}
             style={[styles.toolBtn, { backgroundColor: theme.againRedSoft }]}
@@ -201,7 +190,7 @@ const styles = StyleSheet.create({
     left: 8,
     right: 8,
     flexWrap: 'wrap',
-    gap: 10,
+    gap: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -213,7 +202,14 @@ const styles = StyleSheet.create({
   colorRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+  },
+  swatchButton: {
+    width: 34,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   swatch: {
     width: 20,
@@ -226,8 +222,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   toolBtn: {
-    height: 32,
-    minWidth: 32,
+    height: 40,
+    minWidth: 40,
     paddingHorizontal: 8,
     borderRadius: 10,
     alignItems: 'center',
